@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.dataset.embedding_generator import (
     ImageCrop,
     RandomEmbeddingGenerator,
@@ -18,7 +19,7 @@ class TestRandomEmbeddingGeneratorCrops:
             (keys[2], ImageCrop(filepath="b.jpg", x=0, y=0, width=30, height=30)),
         ]
 
-        result = generator.embed_image_crops(keyed_crops)
+        result = generator.embed_image_crops(keyed_crops, report=FileOutcomeReport())
 
         assert result.embeddings.shape == (3, 4)
         assert result.keys == keys
@@ -26,7 +27,7 @@ class TestRandomEmbeddingGeneratorCrops:
     def test_embed_image_crops__empty_input_returns_empty_array(self) -> None:
         generator = RandomEmbeddingGenerator(dimension=4)
 
-        result = generator.embed_image_crops([])
+        result = generator.embed_image_crops([], report=FileOutcomeReport())
 
         assert result.embeddings.shape == (0, 4)
         assert result.keys == []

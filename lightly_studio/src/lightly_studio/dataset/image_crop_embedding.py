@@ -7,15 +7,14 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-import fsspec
 import numpy as np
 import torch
 from numpy.typing import NDArray
-from PIL import Image
 from tqdm import tqdm
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.dataset.embedding_generator import BatchedEmbeddingResult, ImageCrop
-from lightly_studio.dataset.image_embedding import EmbeddingContext
+from lightly_studio.dataset.image_embedding import EmbeddingContext, open_image_as_rgb
 
 
 @dataclass
@@ -30,19 +29,23 @@ def embed_image_crops_batched(
     keyed_crops: Sequence[tuple[UUID, ImageCrop]],
     context: EmbeddingContext,
     show_progress: bool,
+    report: FileOutcomeReport,
 ) -> BatchedEmbeddingResult:
     """Embed image crops, opening each source file once and preserving input order.
 
-    Each embedding is tagged with the sample id paired with its crop, so callers
-    map results back by identity rather than by position.
+    Each source file's decode outcome is routed through ``report``: crops whose
+    source file is broken are skipped and the file is recorded as broken once,
+    the rest are embedded. Unexpected exceptions are not swallowed and propagate.
+    Each embedding is returned tagged with the caller key paired with its crop.
 
     Args:
-        keyed_crops: ``(sample_id, crop)`` pairs to embed.
+        keyed_crops: ``(key, crop)`` pairs to embed.
         context: Model-specific embedding configuration.
         show_progress: Whether to show a tqdm progress bar.
+        report: Per-run outcome report; broken source files are recorded here.
 
     Returns:
-        Embeddings for the embedded crops, keyed by sample id.
+        Embeddings for the successfully embedded crops, keyed by caller key.
     """
     total_crops = len(keyed_crops)
     if not total_crops:
@@ -73,8 +76,8 @@ def embed_image_crops_batched(
         torch.no_grad(),
     ):
         for filepath, keyed_group in crops_by_filepath.items():
-            with fsspec.open(filepath, "rb") as file:
-                image = Image.open(file).convert("RGB")
+            with report.track(filepath):
+                image = open_image_as_rgb(filepath)
                 for key, image_crop in keyed_group:
                     cropped = image.crop(
                         (

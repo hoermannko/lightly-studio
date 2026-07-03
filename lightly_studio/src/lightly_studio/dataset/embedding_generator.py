@@ -11,6 +11,7 @@ from uuid import UUID
 import numpy as np
 from numpy.typing import NDArray
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.models.embedding_model import EmbeddingModelCreate
 
 
@@ -86,40 +87,49 @@ class ImageEmbeddingGenerator(EmbeddingGenerator, Protocol):
     def embed_images(
         self,
         keyed_filepaths: Sequence[tuple[UUID, str]],
+        report: FileOutcomeReport,
         show_progress: bool = True,
     ) -> BatchedEmbeddingResult:
         """Generate embeddings for multiple image samples.
 
         TODO(Michal, 04/2025): Use DatasetLoader as input instead.
 
-        Each embedding is tagged with the sample id paired with its filepath, so
-        callers map results back by identity rather than by position.
+        Broken files are skipped per-item and recorded as broken in ``report``;
+        the returned result only covers the successfully embedded inputs, keyed
+        by the caller key paired with each filepath.
 
         Args:
-            keyed_filepaths: ``(sample_id, filepath)`` pairs to embed.
+            keyed_filepaths: ``(key, filepath)`` pairs to embed. The key (e.g. a
+                sample UUID) is carried through to the result.
+            report: Per-run outcome report; broken files are recorded here.
             show_progress: Whether to show a progress bar during embedding.
 
         Returns:
-            Embeddings for the embedded inputs, keyed by sample id.
+            Embeddings for the successfully embedded inputs, keyed by caller key.
         """
         ...
 
     def embed_image_crops(
         self,
         keyed_crops: Sequence[tuple[UUID, ImageCrop]],
+        report: FileOutcomeReport,
         show_progress: bool = True,
     ) -> BatchedEmbeddingResult:
         """Generate embeddings for image crops.
 
-        Each embedding is tagged with the sample id paired with its crop, so
-        callers map results back by identity rather than by position.
+        Crops whose source file cannot be decoded are skipped per-item and the
+        source file is recorded as broken in ``report``; the returned result
+        only covers the successfully embedded crops, keyed by the caller key
+        paired with each crop.
 
         Args:
-            keyed_crops: ``(sample_id, crop)`` pairs to embed.
+            keyed_crops: ``(key, crop)`` pairs to embed. The key (e.g. an
+                annotation sample UUID) is carried through to the result.
+            report: Per-run outcome report; broken source files are recorded here.
             show_progress: Whether to show a progress bar during embedding.
 
         Returns:
-            Embeddings for the embedded crops, keyed by sample id.
+            Embeddings for the successfully embedded crops, keyed by caller key.
         """
         ...
 
@@ -180,10 +190,11 @@ class RandomEmbeddingGenerator(ImageEmbeddingGenerator, VideoEmbeddingGenerator)
     def embed_images(
         self,
         keyed_filepaths: Sequence[tuple[UUID, str]],
+        report: FileOutcomeReport,
         show_progress: bool = True,
     ) -> BatchedEmbeddingResult:
         """Generate random embeddings for multiple image samples."""
-        _ = show_progress  # Not used for random embeddings.
+        _ = show_progress, report  # Random embeddings do no I/O.
         keys = [key for key, _ in keyed_filepaths]
         embeddings = np.random.rand(len(keys), self._dimension).astype(np.float32)
         return BatchedEmbeddingResult(embeddings=embeddings, keys=keys)
@@ -191,10 +202,11 @@ class RandomEmbeddingGenerator(ImageEmbeddingGenerator, VideoEmbeddingGenerator)
     def embed_image_crops(
         self,
         keyed_crops: Sequence[tuple[UUID, ImageCrop]],
+        report: FileOutcomeReport,
         show_progress: bool = True,
     ) -> BatchedEmbeddingResult:
         """Generate random embeddings for multiple image crops."""
-        _ = show_progress  # Not used for random embeddings.
+        _ = show_progress, report  # Random embeddings do no I/O.
         keys = [key for key, _ in keyed_crops]
         embeddings = np.random.rand(len(keys), self._dimension).astype(np.float32)
         return BatchedEmbeddingResult(embeddings=embeddings, keys=keys)

@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.dataset.embedding_generator import ImageCrop
 from lightly_studio.dataset.mobileclip_embedding_generator import (
     MobileCLIPEmbeddingGenerator,
@@ -43,7 +44,9 @@ class TestMobileCLIPEmbeddingGenerator:
     def test_embed_images(self) -> None:
         mobileclip = MobileCLIPEmbeddingGenerator()
         cat_image_path = FIXTURES_DIR / "cat.jpg"
-        result = mobileclip.embed_images([(uuid.uuid4(), str(cat_image_path))])
+        result = mobileclip.embed_images(
+            [(uuid.uuid4(), str(cat_image_path))], report=FileOutcomeReport()
+        )
         embeddings = result.embeddings
 
         assert len(embeddings) == 1
@@ -60,7 +63,7 @@ class TestMobileCLIPEmbeddingGenerator:
 
     def test_embed_image_crops__empty_input(self) -> None:
         mobileclip = MobileCLIPEmbeddingGenerator()
-        result = mobileclip.embed_image_crops([])
+        result = mobileclip.embed_image_crops([], report=FileOutcomeReport())
 
         assert result.embeddings.shape == (0, 512)
 
@@ -71,8 +74,12 @@ class TestMobileCLIPEmbeddingGenerator:
             width, height = image.size
 
         full_crop = ImageCrop(filepath=str(cat_image_path), x=0, y=0, width=width, height=height)
-        crop_embeddings = mobileclip.embed_image_crops([(uuid.uuid4(), full_crop)]).embeddings
-        image_embeddings = mobileclip.embed_images([(uuid.uuid4(), str(cat_image_path))]).embeddings
+        crop_embeddings = mobileclip.embed_image_crops(
+            [(uuid.uuid4(), full_crop)], report=FileOutcomeReport()
+        ).embeddings
+        image_embeddings = mobileclip.embed_images(
+            [(uuid.uuid4(), str(cat_image_path))], report=FileOutcomeReport()
+        ).embeddings
 
         assert crop_embeddings.shape == (1, 512)
         # A crop covering the entire image is preprocessed and encoded identically
@@ -101,7 +108,9 @@ class TestMobileCLIPEmbeddingGenerator:
         # Embed image.
         cat_image_path = FIXTURES_DIR / "cat.jpg"
         cat_image_emb = torch.tensor(
-            mobileclip.embed_images([(uuid.uuid4(), str(cat_image_path))]).embeddings[0]
+            mobileclip.embed_images(
+                [(uuid.uuid4(), str(cat_image_path))], report=FileOutcomeReport()
+            ).embeddings[0]
         )
         cat_image_emb /= cat_image_emb.norm(dim=-1, keepdim=True)
 

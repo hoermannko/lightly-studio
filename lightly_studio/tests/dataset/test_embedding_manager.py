@@ -5,10 +5,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import UUID, uuid4
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 from pytest_mock import MockerFixture
 from sqlmodel import Session, select
 
+from lightly_studio.core.file_outcome_report import (
+    AllInputFilesFailedError,
+    FileOutcome,
+    FileOutcomeReport,
+)
 from lightly_studio.dataset import embedding_manager
 from lightly_studio.dataset.embedding_generator import (
     BatchedEmbeddingResult,
@@ -100,6 +107,7 @@ def test_register_multiple_models(
         def embed_images(
             self,
             keyed_filepaths: Sequence[tuple[UUID, str]],
+            report: FileOutcomeReport,
             show_progress: bool = True,
         ) -> BatchedEmbeddingResult:
             raise NotImplementedError()
@@ -107,6 +115,7 @@ def test_register_multiple_models(
         def embed_image_crops(
             self,
             keyed_crops: Sequence[tuple[UUID, ImageCrop]],
+            report: FileOutcomeReport,
             show_progress: bool = True,
         ) -> BatchedEmbeddingResult:
             raise NotImplementedError()
@@ -268,6 +277,119 @@ def test_embed_images_with_incompatible_generator(
         manager.embed_images(
             session=db_session, collection_id=collection.collection_id, sample_ids=[uuid4()]
         )
+
+
+class _PartialImageGenerator(ImageEmbeddingGenerator):
+    """Fake image generator that skips the given input indices as broken.
+
+    Mirrors the real generators: it records each input's outcome in the passed
+    report and returns embeddings only for the non-broken inputs.
+    """
+
+    def __init__(self, dimension: int, broken_indices: set[int]) -> None:
+        self._dimension = dimension
+        self._broken_indices = broken_indices
+
+    def get_embedding_model_input(self, collection_id: UUID) -> EmbeddingModelCreate:
+        return EmbeddingModelCreate(
+            name="Partial",
+            collection_id=collection_id,
+            embedding_model_hash="partial_model",
+            embedding_dimension=self._dimension,
+        )
+
+    def embed_text(self, text: str) -> list[float]:
+        raise NotImplementedError()
+
+    def embed_images(
+        self,
+        keyed_filepaths: Sequence[tuple[UUID, str]],
+        report: FileOutcomeReport,
+        show_progress: bool = True,
+    ) -> BatchedEmbeddingResult:
+        _ = show_progress
+        kept_keys: list[UUID] = []
+        rows: list[NDArray[np.float32]] = []
+        for index, (key, filepath) in enumerate(keyed_filepaths):
+            if index in self._broken_indices:
+                report.record(path=filepath, outcome=FileOutcome.BROKEN)
+                continue
+            report.record(path=filepath, outcome=FileOutcome.ADDED)
+            kept_keys.append(key)
+            rows.append(np.random.rand(self._dimension).astype(np.float32))
+        embeddings = (
+            np.array(rows, dtype=np.float32)
+            if rows
+            else np.empty((0, self._dimension), dtype=np.float32)
+        )
+        return BatchedEmbeddingResult(embeddings=embeddings, keys=kept_keys)
+
+    def embed_image_crops(
+        self,
+        keyed_crops: Sequence[tuple[UUID, ImageCrop]],
+        report: FileOutcomeReport,
+        show_progress: bool = True,
+    ) -> BatchedEmbeddingResult:
+        raise NotImplementedError()
+
+
+def test_embed_images_skips_broken_files(
+    db_session: Session,
+    collection: CollectionTable,
+    samples: list[ImageTable],
+) -> None:
+    """A broken image is skipped: the good images are embedded, the bad one is not."""
+    broken_index = 3
+    manager = EmbeddingManager()
+    model_id = manager.register_embedding_model(
+        session=db_session,
+        embedding_generator=_PartialImageGenerator(dimension=3, broken_indices={broken_index}),
+        collection_id=collection.collection_id,
+        set_as_default=True,
+    ).embedding_model_id
+
+    sample_ids = [sample.sample_id for sample in samples]
+    manager.embed_images(
+        session=db_session, collection_id=collection.collection_id, sample_ids=sample_ids
+    )
+
+    stored_embeddings = db_session.exec(
+        select(SampleEmbeddingTable).where(SampleEmbeddingTable.embedding_model_id == model_id)
+    ).all()
+    stored_sample_ids = {embedding.sample_id for embedding in stored_embeddings}
+
+    # No placeholder row is written for the broken sample.
+    assert len(stored_embeddings) == len(sample_ids) - 1
+    assert sample_ids[broken_index] not in stored_sample_ids
+    assert stored_sample_ids == set(sample_ids) - {sample_ids[broken_index]}
+
+
+def test_embed_images_all_broken_raises(
+    db_session: Session,
+    collection: CollectionTable,
+    samples: list[ImageTable],
+) -> None:
+    """When every image is broken, the all-failed rule raises and stores nothing."""
+    manager = EmbeddingManager()
+    model_id = manager.register_embedding_model(
+        session=db_session,
+        embedding_generator=_PartialImageGenerator(
+            dimension=3, broken_indices=set(range(len(samples)))
+        ),
+        collection_id=collection.collection_id,
+        set_as_default=True,
+    ).embedding_model_id
+
+    sample_ids = [sample.sample_id for sample in samples]
+    with pytest.raises(AllInputFilesFailedError):
+        manager.embed_images(
+            session=db_session, collection_id=collection.collection_id, sample_ids=sample_ids
+        )
+
+    stored_embeddings = db_session.exec(
+        select(SampleEmbeddingTable).where(SampleEmbeddingTable.embedding_model_id == model_id)
+    ).all()
+    assert len(stored_embeddings) == 0
 
 
 def test_embed_annotations(

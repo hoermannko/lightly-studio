@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.dataset.embedding_generator import ImageCrop
 from lightly_studio.dataset.perception_encoder_embedding_generator import (
     PerceptionEncoderEmbeddingGenerator,
@@ -45,7 +46,9 @@ class TestPerceptionEncoderEmbeddingGenerator:
     def test_embed_images(self) -> None:
         perception_encoder = PerceptionEncoderEmbeddingGenerator()
         cat_image_path = FIXTURES_DIR / "cat.jpg"
-        result = perception_encoder.embed_images([(uuid.uuid4(), str(cat_image_path))])
+        result = perception_encoder.embed_images(
+            [(uuid.uuid4(), str(cat_image_path))], report=FileOutcomeReport()
+        )
         embeddings = result.embeddings
 
         assert len(embeddings) == 1
@@ -62,7 +65,7 @@ class TestPerceptionEncoderEmbeddingGenerator:
 
     def test_embed_image_crops__empty_input(self) -> None:
         perception_encoder = PerceptionEncoderEmbeddingGenerator()
-        result = perception_encoder.embed_image_crops([])
+        result = perception_encoder.embed_image_crops([], report=FileOutcomeReport())
 
         assert result.embeddings.shape == (0, 512)
 
@@ -74,10 +77,10 @@ class TestPerceptionEncoderEmbeddingGenerator:
 
         full_crop = ImageCrop(filepath=str(cat_image_path), x=0, y=0, width=width, height=height)
         crop_embeddings = perception_encoder.embed_image_crops(
-            [(uuid.uuid4(), full_crop)]
+            [(uuid.uuid4(), full_crop)], report=FileOutcomeReport()
         ).embeddings
         image_embeddings = perception_encoder.embed_images(
-            [(uuid.uuid4(), str(cat_image_path))]
+            [(uuid.uuid4(), str(cat_image_path))], report=FileOutcomeReport()
         ).embeddings
 
         assert crop_embeddings.shape == (1, 512)
@@ -125,7 +128,9 @@ class TestPerceptionEncoderEmbeddingGenerator:
         # Embed image.
         cat_image_path = FIXTURES_DIR / "cat.jpg"
         cat_image_emb = torch.tensor(
-            perception_encoder.embed_images([(uuid.uuid4(), str(cat_image_path))]).embeddings[0]
+            perception_encoder.embed_images(
+                [(uuid.uuid4(), str(cat_image_path))], report=FileOutcomeReport()
+            ).embeddings[0]
         )
         cat_image_emb /= cat_image_emb.norm(dim=-1, keepdim=True)
 

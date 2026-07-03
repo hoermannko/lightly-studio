@@ -16,6 +16,7 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.dataset.env import LIGHTLY_STUDIO_MODEL_CACHE_DIR
 from lightly_studio.models.embedding_model import EmbeddingModelCreate
 from lightly_studio.vendor.perception_encoder.vision_encoder import pe, transforms
@@ -171,41 +172,47 @@ class PerceptionEncoderEmbeddingGenerator(ImageEmbeddingGenerator, VideoEmbeddin
     def embed_images(
         self,
         keyed_filepaths: Sequence[tuple[UUID, str]],
+        report: FileOutcomeReport,
         show_progress: bool = True,
     ) -> BatchedEmbeddingResult:
         """Embed images with Perception Encoder.
 
         Args:
-            keyed_filepaths: ``(sample_id, filepath)`` pairs to embed.
+            keyed_filepaths: ``(key, filepath)`` pairs to embed.
+            report: Per-run outcome report; broken files are recorded here.
             show_progress: Whether to show a progress bar during embedding.
 
         Returns:
-            Embeddings for the embedded files, keyed by sample id.
+            Embeddings for the successfully embedded files, keyed by caller key.
         """
         return image_embedding.embed_image_files_batched(
             keyed_filepaths=keyed_filepaths,
             context=self._embedding_context(),
             show_progress=show_progress,
+            report=report,
         )
 
     def embed_image_crops(
         self,
         keyed_crops: Sequence[tuple[UUID, ImageCrop]],
+        report: FileOutcomeReport,
         show_progress: bool = True,
     ) -> BatchedEmbeddingResult:
         """Embed image crops with Perception Encoder.
 
         Args:
-            keyed_crops: ``(sample_id, crop)`` pairs to embed.
+            keyed_crops: ``(key, crop)`` pairs to embed.
+            report: Per-run outcome report; broken source files are recorded here.
             show_progress: Whether to show a progress bar during embedding.
 
         Returns:
-            Embeddings for the embedded crops, keyed by sample id.
+            Embeddings for the successfully embedded crops, keyed by caller key.
         """
         return image_crop_embedding.embed_image_crops_batched(
             keyed_crops=keyed_crops,
             context=self._embedding_context(),
             show_progress=show_progress,
+            report=report,
         )
 
     def _embedding_context(self) -> EmbeddingContext:

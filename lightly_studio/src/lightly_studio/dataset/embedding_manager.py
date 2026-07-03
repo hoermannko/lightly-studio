@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 from sqlmodel import Session
 from tqdm import tqdm
 
+from lightly_studio.core.file_outcome_report import FileOutcomeReport
 from lightly_studio.dataset import env
 from lightly_studio.dataset.embedding_generator import (
     EmbeddingGenerator,
@@ -180,12 +181,16 @@ class EmbeddingManager:
         }
 
         # Pair each sample id with its filepath so the id travels through
-        # embedding and the result comes back keyed by sample id, without the
-        # caller re-aligning embeddings to samples by position.
+        # embedding: broken files are skipped per-item and recorded in the
+        # report, and the result is keyed by sample id, so only successfully
+        # embedded samples get a row (no placeholder for a broken sample).
         keyed_filepaths = [
             (sample_id, sample_id_to_filepath[sample_id]) for sample_id in sample_ids
         ]
-        result = model.embed_images(keyed_filepaths=keyed_filepaths)
+        report = FileOutcomeReport()
+        result = model.embed_images(keyed_filepaths=keyed_filepaths, report=report)
+        report.raise_if_all_failed()
+        report.log_summary()
 
         _store_embeddings(
             session=session,
@@ -227,6 +232,9 @@ class EmbeddingManager:
             logger.info("No annotation crops to embed.")
             return
 
+        # One report spans all chunks so the all-failed rule is applied across
+        # the whole run, not per chunk.
+        report = FileOutcomeReport()
         with tqdm(
             total=len(annotation_sample_ids),
             desc="Embedding annotations",
@@ -242,12 +250,14 @@ class EmbeddingManager:
                     continue
 
                 # Pair each annotation sample id with its crop so the id travels
-                # through embedding and the result comes back keyed by sample id.
+                # through embedding. Crops whose source file is broken are
+                # skipped, so only kept annotations get an embedding row.
                 keyed_crops = [
                     (crop.annotation_sample_id, crop.image_crop) for crop in annotation_crops
                 ]
                 result = model.embed_image_crops(
                     keyed_crops=keyed_crops,
+                    report=report,
                     show_progress=False,
                 )
 
@@ -259,6 +269,9 @@ class EmbeddingManager:
                     show_progress=False,
                 )
                 progress.update(len(annotation_crops))
+
+        report.raise_if_all_failed()
+        report.log_summary()
 
     def compute_image_embedding(
         self,
@@ -289,9 +302,16 @@ class EmbeddingManager:
         if not isinstance(model, ImageEmbeddingGenerator):
             raise ValueError("Embedding model not compatible with images.")
 
-        # Generate embedding for the image without progress bar. The key is
-        # unused here (single item); a throwaway id pairs with the filepath.
-        result = model.embed_images(keyed_filepaths=[(uuid4(), filepath)], show_progress=False)
+        # Generate embedding for the image without progress bar. A broken file
+        # is recorded in the report; raise_if_all_failed then surfaces it as
+        # AllInputFilesFailedError since this single-image path has nothing to
+        # fall back to. The key is unused here (single item); a throwaway id
+        # pairs with the filepath.
+        report = FileOutcomeReport()
+        result = model.embed_images(
+            keyed_filepaths=[(uuid4(), filepath)], report=report, show_progress=False
+        )
+        report.raise_if_all_failed()
 
         # Return the single embedding as a list of floats.
         embedding: list[float] = result.embeddings[0].tolist()
