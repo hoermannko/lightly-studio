@@ -483,7 +483,7 @@ def _create_video_frame_samples(
         )
         samples_to_create.append(sample)
         if context.embed_frames:
-            pil_frames.append(frame.to_image().convert("RGB"))
+            pil_frames.append(frame.to_image().convert("RGB"))  # type: ignore[no-untyped-call]
 
         if len(samples_to_create) >= batch_size_limit:
             created_sample_ids.extend(

@@ -215,9 +215,7 @@ def test__create_video_frame_samples__embed_frames(
         embedding_generator=RandomEmbeddingGenerator(),
         set_as_default=True,
     ).embedding_model_id
-    embedding_context = embedding_manager.get_image_embedding_context(
-        embedding_model_id=model_id
-    )
+    embedding_context = embedding_manager.get_image_embedding_context(embedding_model_id=model_id)
 
     fs, fs_path = fsspec.core.url_to_fs(url=str(video_path))
     video_file = fs.open(path=fs_path, mode="rb")

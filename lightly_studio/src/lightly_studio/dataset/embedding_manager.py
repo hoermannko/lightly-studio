@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import cast
 from uuid import UUID
 
 import numpy as np
@@ -359,7 +360,7 @@ class EmbeddingManager:
         get_context = getattr(model, "_embedding_context", None)
         if get_context is None:
             raise ValueError("Embedding model does not expose an image embedding context.")
-        return get_context()
+        return cast(EmbeddingContext, get_context())
 
     def store_sample_embeddings(
         self,
