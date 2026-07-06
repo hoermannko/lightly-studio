@@ -17,6 +17,7 @@ from lightly_studio.dataset.embedding_generator import (
     ImageEmbeddingGenerator,
     VideoEmbeddingGenerator,
 )
+from lightly_studio.dataset.image_embedding import EmbeddingContext
 from lightly_studio.models.collection import SampleType
 from lightly_studio.models.embedding_model import EmbeddingModelTable
 from lightly_studio.models.sample_embedding import SampleEmbeddingCreate
@@ -43,6 +44,7 @@ _GENERATOR_SAMPLE_TYPE: dict[SampleType, SampleType] = {
     SampleType.IMAGE: SampleType.IMAGE,
     SampleType.ANNOTATION: SampleType.IMAGE,
     SampleType.VIDEO: SampleType.VIDEO,
+    SampleType.VIDEO_FRAME: SampleType.IMAGE,
 }
 
 
@@ -337,6 +339,43 @@ class EmbeddingManager:
             model_id=model_id,
             sample_ids=sample_ids,
             embeddings=embeddings,
+        )
+
+    def get_image_embedding_context(self, embedding_model_id: UUID) -> EmbeddingContext:
+        """Return the batched image embedding context for a registered model.
+
+        Args:
+            embedding_model_id: ID of a registered image-compatible embedding model.
+
+        Raises:
+            ValueError: If the model is missing or does not support image embedding.
+        """
+        model = self._models.get(embedding_model_id)
+        if model is None:
+            raise ValueError(f"No embedding model found with ID {embedding_model_id}")
+        if not isinstance(model, ImageEmbeddingGenerator):
+            raise ValueError("Embedding model not compatible with images.")
+
+        get_context = getattr(model, "_embedding_context", None)
+        if get_context is None:
+            raise ValueError("Embedding model does not expose an image embedding context.")
+        return get_context()
+
+    def store_sample_embeddings(
+        self,
+        session: Session,
+        model_id: UUID,
+        sample_ids: list[UUID],
+        embeddings: NDArray[np.float32],
+        show_progress: bool = True,
+    ) -> None:
+        """Store precomputed embeddings for samples in the database."""
+        _store_embeddings(
+            session=session,
+            model_id=model_id,
+            sample_ids=sample_ids,
+            embeddings=embeddings,
+            show_progress=show_progress,
         )
 
     def load_or_get_default_model(

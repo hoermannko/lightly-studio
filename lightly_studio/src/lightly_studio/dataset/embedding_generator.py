@@ -8,8 +8,11 @@ from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 import numpy as np
+import torch
 from numpy.typing import NDArray
+from PIL import Image
 
+from lightly_studio.dataset.image_embedding import EmbeddingContext
 from lightly_studio.models.embedding_model import EmbeddingModelCreate
 
 
@@ -163,3 +166,20 @@ class RandomEmbeddingGenerator(ImageEmbeddingGenerator, VideoEmbeddingGenerator)
     def embed_videos(self, filepaths: list[str]) -> NDArray[np.float32]:
         """Generate random embeddings for multiple video samples."""
         return np.random.rand(len(filepaths), self._dimension).astype(np.float32)
+
+    def _embedding_context(self) -> EmbeddingContext:
+        """Build a minimal image embedding context for tests."""
+        dimension = self._dimension
+
+        def preprocess(_image: Image.Image) -> torch.Tensor:
+            return torch.zeros(3, 1, 1)
+
+        return EmbeddingContext(
+            embedding_dimension=dimension,
+            max_batch_size=16,
+            device=torch.device("cpu"),
+            preprocess=preprocess,
+            encode_batch=lambda images_tensor: np.random.rand(
+                images_tensor.size(0), dimension
+            ).astype(np.float32),
+        )

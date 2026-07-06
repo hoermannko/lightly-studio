@@ -30,6 +30,7 @@ from labelformat.model.object_detection_track import (
     SingleObjectDetectionTrack,
     VideoObjectDetectionTrack,
 )
+from PIL import Image
 from sqlmodel import Session
 from tqdm import tqdm
 
@@ -38,6 +39,8 @@ from lightly_studio.core.file_outcome_report import (
     AlreadyPresentInputFileError,
     FileOutcomeReport,
 )
+from lightly_studio.dataset.embedding_manager import EmbeddingManagerProvider
+from lightly_studio.dataset.image_embedding import EmbeddingContext, embed_pil_images_batched
 from lightly_studio.models.annotation.annotation_base import (
     AnnotationCreate,
 )
@@ -79,6 +82,38 @@ class FrameExtractionContext:
     session: Session
     collection_id: UUID
     video_sample_id: UUID
+    embed_frames: bool = False
+    embedding_model_id: UUID | None = None
+    embedding_context: EmbeddingContext | None = None
+
+
+def _load_frame_embedding_model_and_context(
+    session: Session,
+    video_frames_collection_id: UUID,
+    embed_frames: bool,
+) -> tuple[UUID | None, EmbeddingContext | None]:
+    """Load the image embedding model and context for frame embedding."""
+    if not embed_frames:
+        return None, None
+
+    embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
+    model_id = embedding_manager.load_or_get_default_model(
+        session=session,
+        collection_id=video_frames_collection_id,
+    )
+    if model_id is None:
+        logger.warning("No embedding model loaded. Skipping frame embedding generation.")
+        return None, None
+
+    try:
+        embedding_context = embedding_manager.get_image_embedding_context(
+            embedding_model_id=model_id
+        )
+    except ValueError as error:
+        logger.warning("Skipping frame embedding generation: %s", error)
+        return None, None
+
+    return model_id, embedding_context
 
 
 def load_into_collection_from_paths(  # noqa: PLR0913
@@ -89,6 +124,7 @@ def load_into_collection_from_paths(  # noqa: PLR0913
     num_decode_threads: int | None = None,
     show_progress: bool = True,
     target_fps: float | None = None,
+    embed_frames: bool = False,
 ) -> tuple[list[UUID], list[UUID]]:
     """Load video samples from file paths into the dataset using PyAV.
 
@@ -104,6 +140,8 @@ def load_into_collection_from_paths(  # noqa: PLR0913
         target_fps: Optional target frame rate for subsampling. When set below the source
             frame rate, only selected frames are kept. frame_number values remain
             original. Must be greater than 0.
+        embed_frames: If True, generate image embeddings for extracted video frames during
+            decoding. Requires an image-compatible embedding model.
 
     Returns:
         A tuple containing:
@@ -129,6 +167,12 @@ def load_into_collection_from_paths(  # noqa: PLR0913
     video_frames_collection_id = collection_resolver.get_or_create_child_collection(
         session=session, collection_id=collection_id, sample_type=SampleType.VIDEO_FRAME
     )
+    embedding_model_id, embedding_context = _load_frame_embedding_model_and_context(
+        session=session,
+        video_frames_collection_id=video_frames_collection_id,
+        embed_frames=embed_frames,
+    )
+    effective_embed_frames = embed_frames and embedding_model_id is not None
 
     for video_path in tqdm(
         video_paths_list,
@@ -188,6 +232,9 @@ def load_into_collection_from_paths(  # noqa: PLR0913
                         session=session,
                         collection_id=video_frames_collection_id,
                         video_sample_id=video_sample_ids[0],
+                        embed_frames=effective_embed_frames,
+                        embedding_model_id=embedding_model_id,
+                        embedding_context=embedding_context,
                     )
                     frame_sample_ids = _create_video_frame_samples(
                         context=extraction_context,
@@ -220,6 +267,7 @@ def load_video_annotations_from_labelformat(  # noqa: PLR0913
     input_labels: ObjectDetectionTrackInput | InstanceSegmentationTrackInput,
     input_labels_paths_root: Path | str,
     limit: int | None = None,
+    embed_frames: bool = False,
 ) -> tuple[list[UUID], list[UUID]]:
     """Load video frame annotations from a labelformat input into the dataset.
 
@@ -240,6 +288,8 @@ def load_video_annotations_from_labelformat(  # noqa: PLR0913
         input_labels_paths_root: The root path for the paths in input_labels.
         limit: Maximum number of samples to load. By default, all samples are loaded.
             Annotations of videos beyond the limit are skipped.
+        embed_frames: If True, generate image embeddings for extracted video frames during
+            decoding. Requires an image-compatible embedding model.
 
     Returns:
         A tuple containing:
@@ -256,6 +306,7 @@ def load_video_annotations_from_labelformat(  # noqa: PLR0913
         session=session,
         collection_id=collection_id,
         video_paths=video_paths_labelformat,
+        embed_frames=embed_frames,
     )
 
     # In YouTube-VIS, the file extension is typically missing. Hence we fallback to the path
@@ -377,7 +428,8 @@ def _create_video_frame_samples(
 ) -> list[UUID]:
     """Create video frame samples for a video by parsing all frames.
 
-    This function decodes all frames to extract metadata.
+    This function decodes all frames to extract metadata. When frame embedding is enabled,
+    embeddings are generated from the decoded frames in the same pass.
 
     Args:
         context: Frame extraction context (session, dataset and parent video).
@@ -393,8 +445,15 @@ def _create_video_frame_samples(
     """
     created_sample_ids: list[UUID] = []
     samples_to_create: list[VideoFrameCreate] = []
+    pil_frames: list[Image.Image] = []
     video_stream = video_container.streams.video[video_channel]
     _configure_stream_threading(video_stream=video_stream, num_decode_threads=num_decode_threads)
+
+    batch_size_limit = (
+        context.embedding_context.max_batch_size
+        if context.embed_frames and context.embedding_context is not None
+        else SAMPLE_BATCH_SIZE
+    )
 
     # Get time base for converting PTS to seconds
     time_base = video_stream.time_base if video_stream.time_base else None
@@ -423,25 +482,68 @@ def _create_video_frame_samples(
             rotation_deg=_get_frame_rotation_deg(frame=frame),
         )
         samples_to_create.append(sample)
+        if context.embed_frames:
+            pil_frames.append(frame.to_image().convert("RGB"))
 
-        # Process batch when it reaches SAMPLE_BATCH_SIZE
-        if len(samples_to_create) >= SAMPLE_BATCH_SIZE:
-            created_samples_batch = video_frame_resolver.create_many(
-                session=context.session,
-                samples=samples_to_create,
-                collection_id=context.collection_id,
+        if len(samples_to_create) >= batch_size_limit:
+            created_sample_ids.extend(
+                _flush_frame_batch(
+                    context=context,
+                    samples_to_create=samples_to_create,
+                    pil_frames=pil_frames,
+                )
             )
-            created_sample_ids.extend(created_samples_batch)
             samples_to_create = []
+            pil_frames = []
 
-    # Handle remaining samples for this video
     if samples_to_create:
-        created_samples_batch = video_frame_resolver.create_many(
-            session=context.session,
-            samples=samples_to_create,
-            collection_id=context.collection_id,
+        created_sample_ids.extend(
+            _flush_frame_batch(
+                context=context,
+                samples_to_create=samples_to_create,
+                pil_frames=pil_frames,
+            )
         )
-        created_sample_ids.extend(created_samples_batch)
+
+    return created_sample_ids
+
+
+def _flush_frame_batch(
+    context: FrameExtractionContext,
+    samples_to_create: list[VideoFrameCreate],
+    pil_frames: list[Image.Image],
+) -> list[UUID]:
+    """Persist a batch of frame samples and optionally embed them."""
+    created_sample_ids = video_frame_resolver.create_many(
+        session=context.session,
+        samples=samples_to_create,
+        collection_id=context.collection_id,
+    )
+
+    if (
+        context.embed_frames
+        and context.embedding_model_id is not None
+        and context.embedding_context is not None
+        and pil_frames
+    ):
+        if len(created_sample_ids) != len(pil_frames):
+            raise RuntimeError(
+                f"Expected {len(pil_frames)} created frame samples but got "
+                f"{len(created_sample_ids)}."
+            )
+        embeddings = embed_pil_images_batched(
+            images=pil_frames,
+            context=context.embedding_context,
+            show_progress=False,
+        )
+        embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
+        embedding_manager.store_sample_embeddings(
+            session=context.session,
+            model_id=context.embedding_model_id,
+            sample_ids=created_sample_ids,
+            embeddings=embeddings,
+            show_progress=False,
+        )
 
     return created_sample_ids
 
