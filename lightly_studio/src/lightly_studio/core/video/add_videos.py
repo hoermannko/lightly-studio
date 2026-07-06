@@ -40,7 +40,6 @@ from lightly_studio.core.file_outcome_report import (
     FileOutcomeReport,
 )
 from lightly_studio.dataset.embedding_manager import EmbeddingManagerProvider
-from lightly_studio.dataset.image_embedding import EmbeddingContext, embed_pil_images_batched
 from lightly_studio.models.annotation.annotation_base import (
     AnnotationCreate,
 )
@@ -61,6 +60,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_VIDEO_CHANNEL = 0
 # Number of samples to process in a single batch
 SAMPLE_BATCH_SIZE = 128
+# Number of video frames to decode, persist, and embed per batch
+FRAME_BATCH_SIZE = 128
 
 # Video file extensions
 # These are commonly supported by PyAV/FFmpeg.
@@ -84,17 +85,16 @@ class FrameExtractionContext:
     video_sample_id: UUID
     embed_frames: bool = False
     embedding_model_id: UUID | None = None
-    embedding_context: EmbeddingContext | None = None
 
 
-def _load_frame_embedding_model_and_context(
+def _load_frame_embedding_model_id(
     session: Session,
     video_frames_collection_id: UUID,
     embed_frames: bool,
-) -> tuple[UUID | None, EmbeddingContext | None]:
-    """Load the image embedding model and context for frame embedding."""
+) -> UUID | None:
+    """Load the image embedding model for frame embedding."""
     if not embed_frames:
-        return None, None
+        return None
 
     embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
     model_id = embedding_manager.load_or_get_default_model(
@@ -103,17 +103,9 @@ def _load_frame_embedding_model_and_context(
     )
     if model_id is None:
         logger.warning("No embedding model loaded. Skipping frame embedding generation.")
-        return None, None
+        return None
 
-    try:
-        embedding_context = embedding_manager.get_image_embedding_context(
-            embedding_model_id=model_id
-        )
-    except ValueError as error:
-        logger.warning("Skipping frame embedding generation: %s", error)
-        return None, None
-
-    return model_id, embedding_context
+    return model_id
 
 
 def load_into_collection_from_paths(  # noqa: PLR0913
@@ -167,7 +159,7 @@ def load_into_collection_from_paths(  # noqa: PLR0913
     video_frames_collection_id = collection_resolver.get_or_create_child_collection(
         session=session, collection_id=collection_id, sample_type=SampleType.VIDEO_FRAME
     )
-    embedding_model_id, embedding_context = _load_frame_embedding_model_and_context(
+    embedding_model_id = _load_frame_embedding_model_id(
         session=session,
         video_frames_collection_id=video_frames_collection_id,
         embed_frames=embed_frames,
@@ -234,7 +226,6 @@ def load_into_collection_from_paths(  # noqa: PLR0913
                         video_sample_id=video_sample_ids[0],
                         embed_frames=effective_embed_frames,
                         embedding_model_id=embedding_model_id,
-                        embedding_context=embedding_context,
                     )
                     frame_sample_ids = _create_video_frame_samples(
                         context=extraction_context,
@@ -449,11 +440,7 @@ def _create_video_frame_samples(
     video_stream = video_container.streams.video[video_channel]
     _configure_stream_threading(video_stream=video_stream, num_decode_threads=num_decode_threads)
 
-    batch_size_limit = (
-        context.embedding_context.max_batch_size
-        if context.embed_frames and context.embedding_context is not None
-        else SAMPLE_BATCH_SIZE
-    )
+    batch_size_limit = FRAME_BATCH_SIZE if context.embed_frames else SAMPLE_BATCH_SIZE
 
     # Get time base for converting PTS to seconds
     time_base = video_stream.time_base if video_stream.time_base else None
@@ -523,7 +510,6 @@ def _flush_frame_batch(
     if (
         context.embed_frames
         and context.embedding_model_id is not None
-        and context.embedding_context is not None
         and pil_frames
     ):
         if len(created_sample_ids) != len(pil_frames):
@@ -531,12 +517,12 @@ def _flush_frame_batch(
                 f"Expected {len(pil_frames)} created frame samples but got "
                 f"{len(created_sample_ids)}."
             )
-        embeddings = embed_pil_images_batched(
+        embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
+        embeddings = embedding_manager.embed_pil_images(
+            embedding_model_id=context.embedding_model_id,
             images=pil_frames,
-            context=context.embedding_context,
             show_progress=False,
         )
-        embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
         embedding_manager.store_sample_embeddings(
             session=context.session,
             model_id=context.embedding_model_id,

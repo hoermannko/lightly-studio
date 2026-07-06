@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import cast
 from uuid import UUID
 
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image
 from sqlmodel import Session
 from tqdm import tqdm
 
@@ -18,7 +18,6 @@ from lightly_studio.dataset.embedding_generator import (
     ImageEmbeddingGenerator,
     VideoEmbeddingGenerator,
 )
-from lightly_studio.dataset.image_embedding import EmbeddingContext
 from lightly_studio.models.collection import SampleType
 from lightly_studio.models.embedding_model import EmbeddingModelTable
 from lightly_studio.models.sample_embedding import SampleEmbeddingCreate
@@ -342,14 +341,24 @@ class EmbeddingManager:
             embeddings=embeddings,
         )
 
-    def get_image_embedding_context(self, embedding_model_id: UUID) -> EmbeddingContext:
-        """Return the batched image embedding context for a registered model.
+    def embed_pil_images(
+        self,
+        embedding_model_id: UUID,
+        images: list[Image.Image],
+        show_progress: bool = True,
+    ) -> NDArray[np.float32]:
+        """Generate embeddings for in-memory PIL images.
 
         Args:
             embedding_model_id: ID of a registered image-compatible embedding model.
+            images: PIL images to embed.
+            show_progress: Whether to show a progress bar during embedding.
 
         Raises:
             ValueError: If the model is missing or does not support image embedding.
+
+        Returns:
+            Embeddings in the same order as the input images.
         """
         model = self._models.get(embedding_model_id)
         if model is None:
@@ -357,10 +366,7 @@ class EmbeddingManager:
         if not isinstance(model, ImageEmbeddingGenerator):
             raise ValueError("Embedding model not compatible with images.")
 
-        get_context = getattr(model, "_embedding_context", None)
-        if get_context is None:
-            raise ValueError("Embedding model does not expose an image embedding context.")
-        return cast(EmbeddingContext, get_context())
+        return model.embed_pil_images(images=images, show_progress=show_progress)
 
     def store_sample_embeddings(
         self,
