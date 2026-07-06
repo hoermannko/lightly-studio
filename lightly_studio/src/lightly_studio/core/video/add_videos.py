@@ -124,7 +124,7 @@ def load_into_collection_from_paths(  # noqa: PLR0913
     num_decode_threads: int | None = None,
     show_progress: bool = True,
     target_fps: float | None = None,
-    embed_frames: bool = False,
+    embed_frames: bool = True,
 ) -> tuple[list[UUID], list[UUID]]:
     """Load video samples from file paths into the dataset using PyAV.
 
@@ -267,7 +267,7 @@ def load_video_annotations_from_labelformat(  # noqa: PLR0913
     input_labels: ObjectDetectionTrackInput | InstanceSegmentationTrackInput,
     input_labels_paths_root: Path | str,
     limit: int | None = None,
-    embed_frames: bool = False,
+    embed_frames: bool = True,
 ) -> tuple[list[UUID], list[UUID]]:
     """Load video frame annotations from a labelformat input into the dataset.
 
@@ -482,7 +482,7 @@ def _create_video_frame_samples(
             rotation_deg=_get_frame_rotation_deg(frame=frame),
         )
         samples_to_create.append(sample)
-        if context.embed_frames:
+        if context.embed_frames and context.embedding_context is not None:
             pil_frames.append(frame.to_image().convert("RGB"))
 
         if len(samples_to_create) >= batch_size_limit:
