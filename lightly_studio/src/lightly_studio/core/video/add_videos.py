@@ -87,27 +87,6 @@ class FrameExtractionContext:
     embedding_model_id: UUID | None = None
 
 
-def _load_frame_embedding_model_id(
-    session: Session,
-    video_frames_collection_id: UUID,
-    embed_frames: bool,
-) -> UUID | None:
-    """Load the image embedding model for frame embedding."""
-    if not embed_frames:
-        return None
-
-    embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
-    model_id = embedding_manager.load_or_get_default_model(
-        session=session,
-        collection_id=video_frames_collection_id,
-    )
-    if model_id is None:
-        logger.warning("No embedding model loaded. Skipping frame embedding generation.")
-        return None
-
-    return model_id
-
-
 def load_into_collection_from_paths(  # noqa: PLR0913
     session: Session,
     collection_id: UUID,
@@ -159,11 +138,15 @@ def load_into_collection_from_paths(  # noqa: PLR0913
     video_frames_collection_id = collection_resolver.get_or_create_child_collection(
         session=session, collection_id=collection_id, sample_type=SampleType.VIDEO_FRAME
     )
-    embedding_model_id = _load_frame_embedding_model_id(
-        session=session,
-        video_frames_collection_id=video_frames_collection_id,
-        embed_frames=embed_frames,
-    )
+    embedding_model_id: UUID | None = None
+    if embed_frames:
+        embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
+        embedding_model_id = embedding_manager.load_or_get_default_model(
+            session=session,
+            collection_id=video_frames_collection_id,
+        )
+        if embedding_model_id is None:
+            logger.warning("No embedding model loaded. Skipping frame embedding generation.")
     effective_embed_frames = embed_frames and embedding_model_id is not None
 
     for video_path in tqdm(
@@ -507,11 +490,7 @@ def _flush_frame_batch(
         collection_id=context.collection_id,
     )
 
-    if (
-        context.embed_frames
-        and context.embedding_model_id is not None
-        and pil_frames
-    ):
+    if context.embed_frames and context.embedding_model_id is not None and pil_frames:
         if len(created_sample_ids) != len(pil_frames):
             raise RuntimeError(
                 f"Expected {len(pil_frames)} created frame samples but got "
