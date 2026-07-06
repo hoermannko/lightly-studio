@@ -39,6 +39,14 @@ class EmbeddingContext:
     encode_batch: Callable[[torch.Tensor], NDArray[np.float32]]
 
 
+@dataclass(frozen=True)
+class _EmbeddingProgress:
+    """tqdm label configuration for batched embedding."""
+
+    desc: str
+    unit: str
+
+
 class _PILImageDataset(Dataset[torch.Tensor]):
     """Dataset wrapping in-memory PIL images and a preprocess function."""
 
@@ -95,44 +103,13 @@ def embed_image_files_batched(
     Returns:
         Float32 array of shape ``(len(filepaths), embedding_dimension)``.
     """
-    total_images = len(filepaths)
-    if not total_images:
-        return np.empty((0, context.embedding_dimension), dtype=np.float32)
-
-    if context.max_batch_size <= 0:
-        raise ValueError("max_batch_size must be positive.")
-
-    dataset = _ImageFileDataset(filepaths, context.preprocess)
-
-    # To avoid issues with db locking and multiprocessing we set the number of
-    # workers to 0 (no multiprocessing). The DataLoader is still very useful for
-    # batching and async prefetching of images.
-    loader = DataLoader(
-        dataset,
-        batch_size=context.max_batch_size,
-        num_workers=0,  # must be 0 to avoid multiprocessing issues
+    return _embed_dataset_batched(
+        _ImageFileDataset(filepaths, context.preprocess),
+        len(filepaths),
+        context,
+        show_progress,
+        _EmbeddingProgress(desc="Generating embeddings", unit=" images"),
     )
-
-    embeddings = np.empty((total_images, context.embedding_dimension), dtype=np.float32)
-    position = 0
-    with (
-        tqdm(
-            total=total_images,
-            desc="Generating embeddings",
-            unit=" images",
-            disable=not show_progress,
-        ) as progress_bar,
-        torch.no_grad(),
-    ):
-        for images_tensor in loader:
-            imgs = images_tensor.to(context.device, non_blocking=True)
-            batch_embeddings = context.encode_batch(imgs)
-            batch_size = imgs.size(0)
-            embeddings[position : position + batch_size] = batch_embeddings
-            position += batch_size
-            progress_bar.update(batch_size)
-
-    return embeddings
 
 
 def embed_pil_images_batched(
@@ -150,17 +127,36 @@ def embed_pil_images_batched(
     Returns:
         Float32 array of shape ``(len(images), embedding_dimension)``.
     """
-    total_images = len(images)
+    return _embed_dataset_batched(
+        _PILImageDataset(images, context.preprocess),
+        len(images),
+        context,
+        show_progress,
+        _EmbeddingProgress(desc="Generating frame embeddings", unit=" frames"),
+    )
+
+
+def _embed_dataset_batched(
+    dataset: Dataset[torch.Tensor],
+    total_images: int,
+    context: EmbeddingContext,
+    show_progress: bool,
+    progress: _EmbeddingProgress,
+) -> NDArray[np.float32]:
+    """Embed items from a preprocessed image dataset in batches, preserving order."""
     if not total_images:
         return np.empty((0, context.embedding_dimension), dtype=np.float32)
 
     if context.max_batch_size <= 0:
         raise ValueError("max_batch_size must be positive.")
 
+    # To avoid issues with db locking and multiprocessing we set the number of
+    # workers to 0 (no multiprocessing). The DataLoader is still very useful for
+    # batching and async prefetching of images.
     loader = DataLoader(
-        _PILImageDataset(images, context.preprocess),
+        dataset,
         batch_size=context.max_batch_size,
-        num_workers=0,
+        num_workers=0,  # must be 0 to avoid multiprocessing issues
     )
 
     embeddings = np.empty((total_images, context.embedding_dimension), dtype=np.float32)
@@ -168,8 +164,8 @@ def embed_pil_images_batched(
     with (
         tqdm(
             total=total_images,
-            desc="Generating frame embeddings",
-            unit=" frames",
+            desc=progress.desc,
+            unit=progress.unit,
             disable=not show_progress,
         ) as progress_bar,
         torch.no_grad(),
