@@ -60,8 +60,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_VIDEO_CHANNEL = 0
 # Number of samples to process in a single batch
 SAMPLE_BATCH_SIZE = 128
-# Number of video frames to decode, persist, and embed per batch
-FRAME_BATCH_SIZE = 128
 
 # Video file extensions
 # These are commonly supported by PyAV/FFmpeg.
@@ -423,8 +421,6 @@ def _create_video_frame_samples(
     video_stream = video_container.streams.video[video_channel]
     _configure_stream_threading(video_stream=video_stream, num_decode_threads=num_decode_threads)
 
-    batch_size_limit = FRAME_BATCH_SIZE if context.embed_frames else SAMPLE_BATCH_SIZE
-
     # Get time base for converting PTS to seconds
     time_base = video_stream.time_base if video_stream.time_base else None
     original_fps = float(video_stream.average_rate) if video_stream.average_rate else 0.0
@@ -455,7 +451,7 @@ def _create_video_frame_samples(
         if context.embed_frames:
             pil_frames.append(frame.to_image().convert("RGB"))  # type: ignore[no-untyped-call]
 
-        if len(samples_to_create) >= batch_size_limit:
+        if len(samples_to_create) >= SAMPLE_BATCH_SIZE:
             created_sample_ids.extend(
                 _flush_frame_batch(
                     context=context,
@@ -491,22 +487,12 @@ def _flush_frame_batch(
     )
 
     if context.embed_frames and context.embedding_model_id is not None and pil_frames:
-        if len(created_sample_ids) != len(pil_frames):
-            raise RuntimeError(
-                f"Expected {len(pil_frames)} created frame samples but got "
-                f"{len(created_sample_ids)}."
-            )
         embedding_manager = EmbeddingManagerProvider.get_embedding_manager()
-        embeddings = embedding_manager.embed_pil_images(
-            embedding_model_id=context.embedding_model_id,
-            images=pil_frames,
-            show_progress=False,
-        )
-        embedding_manager.store_sample_embeddings(
+        embedding_manager.embed_and_store_pil_images(
             session=context.session,
-            model_id=context.embedding_model_id,
+            embedding_model_id=context.embedding_model_id,
             sample_ids=created_sample_ids,
-            embeddings=embeddings,
+            images=pil_frames,
             show_progress=False,
         )
 
