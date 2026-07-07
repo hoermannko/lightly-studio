@@ -9,16 +9,35 @@ import type { ApplyMaskConstraintsParams, OverriddenSegmentationAnnotations } fr
  * this — with the default pixel-exclusive behavior, editing either mask
  * destroys the other one in the overlapping region.
  *
- * Toggle from the browser console and reload:
- *     localStorage.setItem('lightlyAllowOverlappingMasks', 'true')
- * Remove the key (or set it to anything else) to restore stock behavior.
- * Lock constraints still apply: locked masks keep clipping the drawn mask.
+ * ENABLED BY DEFAULT in this fork; disable via Settings → Annotation Settings →
+ * "Allow Overlapping Segmentation Masks" to restore the stock pixel-exclusive
+ * carving. The preference is stored per browser in localStorage (not in the
+ * backend settings table) and is read on every brush stroke, so changes apply
+ * immediately. Lock constraints still apply either way.
  */
-const allowOverlappingMasks = (): boolean => {
+export const ALLOW_OVERLAPPING_MASKS_STORAGE_KEY = 'lightlyAllowOverlappingMasks';
+
+export const getAllowOverlappingMasks = (): boolean => {
     try {
-        return globalThis.localStorage?.getItem('lightlyAllowOverlappingMasks') === 'true';
+        // Default ON: only an explicit 'false' (set via the settings switch)
+        // re-enables the stock overlap carving.
+        return (
+            globalThis.localStorage?.getItem(ALLOW_OVERLAPPING_MASKS_STORAGE_KEY) !== 'false'
+        );
     } catch {
-        return false;
+        return true;
+    }
+};
+
+export const setAllowOverlappingMasks = (value: boolean): void => {
+    try {
+        if (value) {
+            globalThis.localStorage?.removeItem(ALLOW_OVERLAPPING_MASKS_STORAGE_KEY);
+        } else {
+            globalThis.localStorage?.setItem(ALLOW_OVERLAPPING_MASKS_STORAGE_KEY, 'false');
+        }
+    } catch {
+        // localStorage unavailable (e.g. SSR) — the setting stays at its default.
     }
 };
 
@@ -39,7 +58,7 @@ export const applySegmentationMaskConstraints = async ({
         sample: rest.sample
     });
 
-    if (allowOverlappingMasks()) {
+    if (getAllowOverlappingMasks()) {
         return [];
     }
 

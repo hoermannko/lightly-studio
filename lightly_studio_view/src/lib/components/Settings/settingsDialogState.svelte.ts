@@ -3,6 +3,7 @@ import type {
     GridViewThumbnailQualityType,
     SettingView
 } from '$lib/api/lightly_studio_local';
+import { getAllowOverlappingMasks } from '$lib/utils/segmentationOverlap';
 import type { ShortcutSettingKey } from './settingsDialogConfig';
 
 type RenderingMode = GridViewSampleRenderingType;
@@ -28,6 +29,8 @@ interface SettingsDialogFormState {
     showSampleFilenames: boolean;
     showBoundingBoxesForSegmentation: boolean;
     enforceColoringByClass: boolean;
+    // Browser-local (localStorage), not part of the backend SettingView.
+    allowOverlappingMasks: boolean;
 }
 
 interface ShortcutKeyboardEvent {
@@ -53,7 +56,8 @@ export function createSettingsDialogFormState(settings: SettingView): SettingsDi
         showAnnotationTextLabels: settings.show_annotation_text_labels,
         showSampleFilenames: settings.show_sample_filenames,
         showBoundingBoxesForSegmentation: settings.show_bounding_boxes_for_segmentation,
-        enforceColoringByClass: settings.enforce_coloring_by_class
+        enforceColoringByClass: settings.enforce_coloring_by_class,
+        allowOverlappingMasks: getAllowOverlappingMasks()
     };
 }
 
@@ -119,6 +123,7 @@ export class SettingsDialogState {
     showSampleFilenames = $state(false);
     showBoundingBoxesForSegmentation = $state(true);
     enforceColoringByClass = $state(false);
+    allowOverlappingMasks = $state(true);
     recordingShortcut: ShortcutSettingKey | null = $state(null);
     isSaving = $state(false);
 
@@ -132,6 +137,7 @@ export class SettingsDialogState {
         this.showSampleFilenames = formState.showSampleFilenames;
         this.showBoundingBoxesForSegmentation = formState.showBoundingBoxesForSegmentation;
         this.enforceColoringByClass = formState.enforceColoringByClass;
+        this.allowOverlappingMasks = formState.allowOverlappingMasks;
     }
 
     startRecording(key: ShortcutSettingKey): void {
@@ -160,7 +166,8 @@ export class SettingsDialogState {
             showAnnotationTextLabels: this.showAnnotationTextLabels,
             showSampleFilenames: this.showSampleFilenames,
             showBoundingBoxesForSegmentation: this.showBoundingBoxesForSegmentation,
-            enforceColoringByClass: this.enforceColoringByClass
+            enforceColoringByClass: this.enforceColoringByClass,
+            allowOverlappingMasks: this.allowOverlappingMasks
         });
     }
 }

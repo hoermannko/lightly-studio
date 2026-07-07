@@ -49,7 +49,8 @@ describe('createSettingsDialogFormState', () => {
             showAnnotationTextLabels: false,
             showSampleFilenames: false,
             showBoundingBoxesForSegmentation: true,
-            enforceColoringByClass: false
+            enforceColoringByClass: false,
+            allowOverlappingMasks: true
         });
     });
 });
@@ -74,7 +75,9 @@ describe('createSettingsSavePayload', () => {
                 showAnnotationTextLabels: true,
                 showSampleFilenames: true,
                 showBoundingBoxesForSegmentation: false,
-                enforceColoringByClass: true
+                enforceColoringByClass: true,
+                // Browser-local; must NOT appear in the backend payload below.
+                allowOverlappingMasks: false
             })
         ).toEqual({
             key_hide_annotations: 'h',

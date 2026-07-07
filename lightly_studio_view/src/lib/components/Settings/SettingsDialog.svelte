@@ -5,6 +5,7 @@
     import { Switch } from '$lib/components/ui/switch';
     import { useSettings } from '$lib/hooks/useSettings';
     import { useSettingsDialog } from '$lib/hooks/useSettingsDialog/useSettingsDialog';
+    import { setAllowOverlappingMasks } from '$lib/utils/segmentationOverlap';
     import { SettingsDialogState } from './settingsDialogState.svelte';
     import { shortcutSettings, staticShortcuts } from './settingsDialogConfig';
     import { ShortcutSettingRow } from './ShortcutSettingRow';
@@ -39,6 +40,8 @@
 
         try {
             await saveSettings(dialogState.getSavePayload());
+            // Browser-local preference; lives in localStorage, not the backend.
+            setAllowOverlappingMasks(dialogState.allowOverlappingMasks);
             setOpen(false);
         } catch (error) {
             console.error('Error saving settings:', error);
@@ -164,6 +167,16 @@
                             <Switch
                                 id="enforce-coloring-by-class"
                                 bind:checked={dialogState.enforceColoringByClass}
+                                disabled={dialogState.isSaving}
+                            />
+                        </SettingsFieldRow>
+                        <SettingsFieldRow
+                            id="allow-overlapping-masks"
+                            label="Allow Overlapping Segmentation Masks"
+                        >
+                            <Switch
+                                id="allow-overlapping-masks"
+                                bind:checked={dialogState.allowOverlappingMasks}
                                 disabled={dialogState.isSaving}
                             />
                         </SettingsFieldRow>

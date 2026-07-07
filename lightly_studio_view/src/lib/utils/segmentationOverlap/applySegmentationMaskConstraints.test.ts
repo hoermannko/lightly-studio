@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AnnotationView } from '$lib/api/lightly_studio_local';
-import { applySegmentationMaskConstraints } from './applySegmentationMaskConstraints';
+import {
+    applySegmentationMaskConstraints,
+    setAllowOverlappingMasks
+} from './applySegmentationMaskConstraints';
 
 vi.mock('$lib/components/SampleAnnotation/utils', () => ({
     decodeRLEToBinaryMask: vi.fn((mask: number[], width: number, height: number) =>
@@ -30,6 +33,8 @@ describe('applySegmentationMaskConstraints', () => {
     });
 
     it('strips locked pixels and updates overlaps in one call', async () => {
+        // Pin stock pixel-exclusive behavior (this fork allows overlaps by default).
+        setAllowOverlappingMasks(false);
         const workingMask = Uint8Array.from([1, 1, 0, 0]);
         const locked = new Set(['lock']);
         const annotations = [baseAnn('lock', [1, 1, 0, 0]), baseAnn('other', [1, 0, 0, 0])];
@@ -49,5 +54,28 @@ describe('applySegmentationMaskConstraints', () => {
         // Overlap with "other" should trigger an update call.
         expect(updateAnnotations).toHaveBeenCalledTimes(1);
         expect(overriddenAnnotations.map((annotation) => annotation.sample_id)).toEqual(['other']);
+    });
+
+    it('skips overlap cleanup by default but still strips locked pixels', async () => {
+        setAllowOverlappingMasks(true); // the default: key absent from localStorage
+        const workingMask = Uint8Array.from([1, 1, 0, 0]);
+        const locked = new Set(['lock']);
+        const annotations = [baseAnn('lock', [1, 1, 0, 0]), baseAnn('other', [1, 0, 0, 0])];
+
+        const overriddenAnnotations = await applySegmentationMaskConstraints({
+            workingMask,
+            lockedAnnotationIds: locked,
+            annotations,
+            sample,
+            skipId: 'new',
+            collectionId: 'c',
+            updateAnnotations
+        });
+
+        // Locked mask still clears the drawn pixels in-place.
+        expect(Array.from(workingMask)).toEqual([0, 0, 0, 0]);
+        // But "other" keeps its overlapping pixels: no update, nothing overridden.
+        expect(updateAnnotations).not.toHaveBeenCalled();
+        expect(overriddenAnnotations).toEqual([]);
     });
 });
