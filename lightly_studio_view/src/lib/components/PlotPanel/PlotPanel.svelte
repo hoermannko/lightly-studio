@@ -8,6 +8,7 @@
         type ViewportState
     } from 'embedding-atlas/svelte';
     import { useEmbeddings } from '$lib/hooks/useEmbeddings/useEmbeddings';
+    import type { EmbeddingRegion } from '$lib/api/lightly_studio_local';
     import { useImageFilters } from '$lib/hooks/useImageFilters/useImageFilters';
     import { useVideoFilters } from '$lib/hooks/useVideoFilters/useVideoFilters';
     import { useAnnotationPlotSelection } from '$lib/hooks/useEmbeddingFilter/useEmbeddingFilterForAnnotations';
@@ -59,22 +60,14 @@
     // Use appropriate filter hook based on route
     const imageFilters = useImageFilters();
     const videoFilters = useVideoFilters();
-    const { annotationPlotSampleIds, saveSampleIds: saveAnnotationPlotSampleIds } =
-        useAnnotationPlotSelection();
+    const { annotationPlotRegion, saveRegion: saveAnnotationRegion } = useAnnotationPlotSelection();
 
-    const updateSampleIds = $derived(
-        isAnnotations
-            ? saveAnnotationPlotSampleIds
-            : isVideos
-              ? videoFilters.updateSampleIds
-              : imageFilters.updateSampleIds
-    );
     const imageFilter = $derived(isVideos ? null : imageFilters.imageFilter);
     const videoFilter = $derived(isVideos ? videoFilters.videoFilter : null);
+    // Only videos still track their lasso selection as a resolved sample-id list; images and
+    // annotations send it to the backend as region geometry (see LIG-9903).
     const activeSampleIds = $derived(
-        isAnnotations
-            ? $annotationPlotSampleIds
-            : ((isVideos ? $videoFilter : $imageFilter)?.sample_filter?.sample_ids ?? [])
+        isVideos ? ($videoFilter?.sample_filter?.sample_ids ?? []) : []
     );
 
     // The active annotation label/tag filter, mirroring what the annotations grid applies.
@@ -172,19 +165,23 @@
 
     const hasActiveFilter = $derived(filter !== null || activeSampleIds.length > 0);
 
-    // Images commit the lasso as region geometry on the filter, not as sample ids. After the
+    // Images and annotations commit the lasso as region geometry, not as sample ids. After the
     // selection is committed the live rangeSelection is cleared, so the plot re-derives the
-    // highlight from the stored polygon to keep reflecting the actually selected points.
-    const imageHighlightRegion = $derived(
-        isImages ? ($imageFilter?.sample_filter?.embedding_region?.polygon ?? null) : null
+    // highlight from the stored polygon to keep reflecting the actually selected points. Images
+    // keep the region on the image filter store; annotations in the shared plot region store.
+    const committedHighlightRegion = $derived(
+        isImages
+            ? ($imageFilter?.sample_filter?.embedding_region?.polygon ?? null)
+            : isAnnotations
+              ? ($annotationPlotRegion?.polygon ?? null)
+              : null
     );
 
-    // Activating a lasso (or a committed image region) unhides the Excluded category, otherwise
+    // Activating a lasso (or a committed region) unhides the Excluded category, otherwise
     // out-of-selection points (which get demoted to Excluded) would vanish and blank out the
     // canvas. The legend keeps showing the user's real toggle state.
     const effectiveHiddenCategories = $derived.by(() => {
-        const hasSelectionHighlight =
-            $rangeSelection !== null || imageHighlightRegion !== null;
+        const hasSelectionHighlight = $rangeSelection !== null || committedHighlightRegion !== null;
         if (!hasSelectionHighlight || !$hiddenCategories.has(EXCLUDED_BY_FILTERS_CATEGORY)) {
             return $hiddenCategories;
         }
@@ -197,7 +194,7 @@
         usePlotData({
             arrowData: $arrowData,
             rangeSelection: $rangeSelection,
-            highlightRegion: imageHighlightRegion,
+            highlightRegion: committedHighlightRegion,
             highlightedSampleIds: activeSampleIds,
             hasActiveFilter: hasActiveFilter,
             hiddenCategories: effectiveHiddenCategories
@@ -211,15 +208,24 @@
     const legendEntries = $derived.by(() =>
         getLegendEntries($colorLegend, $hiddenCategories, useLabelColors)
     );
-    // Images send the lasso to the backend as region geometry rather than a resolved sample-id
-    // list; the sidebar chip reads the selected count from the plot-propagated
-    // count store, and clearing removes the region entirely.
-    const commitImageRegion = (polygon: Point[], count: number) => {
-        imageFilters.updateEmbeddingRegion({ polygon });
+    // Images and annotations send the lasso to the backend as region geometry rather than a
+    // resolved sample-id list (see LIG-9903); the sidebar chip reads the selected count from the
+    // plot-propagated count store, and clearing removes the region entirely. Images keep the
+    // region on the image filter store; annotations have no such store, so it lives in the
+    // shared annotation-plot region store instead.
+    const saveRegion = (region: EmbeddingRegion | null) => {
+        if (isImages) {
+            imageFilters.updateEmbeddingRegion(region);
+        } else {
+            saveAnnotationRegion(region);
+        }
+    };
+    const commitRegion = (polygon: Point[], count: number) => {
+        saveRegion({ polygon });
         setPlotSelectionCount(collectionId, count);
     };
-    const clearImageRegion = () => {
-        imageFilters.updateEmbeddingRegion(null);
+    const clearRegion = () => {
+        saveRegion(null);
         clearPlotSelectionCount(collectionId);
     };
 
@@ -238,25 +244,24 @@
         const selectsNothingOrEverything =
             selectedCount === 0 || (selectableCount !== null && selectedCount === selectableCount);
 
-        if (isImages) {
+        // Videos still commit the resolved sample-id list; images and annotations send geometry.
+        if (isVideos) {
+            const currentSampleIds = $videoFilter?.sample_filter?.sample_ids ?? [];
             if (selectsNothingOrEverything) {
-                clearImageRegion();
-            } else {
-                commitImageRegion(polygon, selectedCount);
+                if (currentSampleIds.length > 0) {
+                    videoFilters.updateSampleIds([]);
+                }
+            } else if (!isEqual($selectedSampleIds, currentSampleIds)) {
+                videoFilters.updateSampleIds($selectedSampleIds);
             }
             setRangeSelection(null);
             return;
         }
 
-        const currentSampleIds = isAnnotations
-            ? $annotationPlotSampleIds
-            : ($videoFilter?.sample_filter?.sample_ids ?? []);
         if (selectsNothingOrEverything) {
-            if (currentSampleIds.length > 0) {
-                updateSampleIds([]);
-            }
-        } else if (!isEqual($selectedSampleIds, currentSampleIds)) {
-            updateSampleIds($selectedSampleIds);
+            clearRegion();
+        } else {
+            commitRegion(polygon, selectedCount);
         }
         setRangeSelection(null);
     };
@@ -331,18 +336,23 @@
 
     const clearSelection = () => {
         setRangeSelection(null);
-        if (isImages) {
-            clearImageRegion();
+        if (isVideos) {
+            videoFilters.updateSampleIds([]);
         } else {
-            updateSampleIds([]);
+            clearRegion();
         }
     };
-    // Images track their committed selection as a region on the filter, not as sample ids.
-    const imageRegionSelected = $derived(
-        isImages && ($imageFilter?.sample_filter?.embedding_region ?? null) !== null
+    // Images and annotations track their committed selection as region geometry, not sample ids:
+    // images on the image filter store, annotations in the shared annotation-plot region store.
+    const regionSelected = $derived(
+        isImages
+            ? ($imageFilter?.sample_filter?.embedding_region ?? null) !== null
+            : isAnnotations
+              ? $annotationPlotRegion !== null
+              : false
     );
     const hasActiveSelection = $derived(
-        $rangeSelection !== null || activeSampleIds.length > 0 || imageRegionSelected
+        $rangeSelection !== null || activeSampleIds.length > 0 || regionSelected
     );
 
     const onWindowKeyDown = (event: KeyboardEvent) => {
