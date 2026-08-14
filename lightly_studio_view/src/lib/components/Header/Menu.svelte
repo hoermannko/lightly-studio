@@ -10,8 +10,10 @@
         Download as DownloadIcon,
         Settings as SettingsIcon,
         BrainCircuit as BrainCircuitIcon,
-        WandSparkles as WandSparklesIcon
+        WandSparkles as WandSparklesIcon,
+        Database as DatabaseIcon
     } from '@lucide/svelte';
+    import { goto } from '$app/navigation';
 
     import type { CollectionView } from '$lib/api/lightly_studio_local';
     import { hasMinimumRole } from '$lib/hooks/useAuth/hasMinimumRole';
@@ -51,6 +53,14 @@
 
     const menuActions = $derived.by<MenuAction[]>(() => {
         const items: MenuAction[] = [];
+
+        items.push({
+            value: 'menu-switch-dataset',
+            label: 'Switch Dataset',
+            icon: DatabaseIcon,
+            testId: 'menu-switch-dataset',
+            onSelect: () => goto('/')
+        });
 
         if (hasClassifier && isEditor) {
             items.push({

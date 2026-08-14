@@ -1,142 +1,109 @@
-// src/routes/+page.test.ts
+// src/routes/page.test.ts
 import { load } from './+page';
+import Page from './+page.svelte';
+import { render, screen } from '@testing-library/svelte';
 import { vi } from 'vitest';
 import * as sdkModule from '$lib/api/lightly_studio_local/sdk.gen';
-import * as svelteKit from '@sveltejs/kit';
-import { SampleType } from '$lib/api/lightly_studio_local';
-
-vi.mock('@sveltejs/kit', () => {
-    return {
-        redirect: vi.fn() // Mock the redirect function
-    };
-});
+import { SampleType, type CollectionOverviewView } from '$lib/api/lightly_studio_local';
 
 afterEach(() => {
     vi.clearAllMocks();
 });
 
+const makeDataset = (overrides: Partial<CollectionOverviewView>): CollectionOverviewView => ({
+    collection_id: 'id',
+    name: 'Dataset',
+    sample_type: SampleType.IMAGE,
+    created_at: new Date('2023-01-01'),
+    total_sample_count: 0,
+    ...overrides
+});
+
 describe('load function', () => {
-    it('should redirect to the most recent root collection', async () => {
-        const spyRedirect = vi.spyOn(svelteKit, 'redirect');
-        const spyReadCollections = vi.spyOn(sdkModule, 'readCollections').mockResolvedValue({
-            data: [
-                {
-                    collection_id: '1',
-                    name: 'Old Collection',
-                    parent_collection_id: null,
-                    sample_type: SampleType.IMAGE,
-                    created_at: new Date('2023-01-01'),
-                    updated_at: new Date('2023-01-02')
-                },
-                {
-                    collection_id: '2',
-                    name: 'Recent Collection',
-                    parent_collection_id: null,
-                    sample_type: SampleType.IMAGE,
-                    created_at: new Date('2023-02-01'),
-                    updated_at: new Date('2023-02-02')
-                }
-            ],
-            request: undefined,
-            response: undefined
-        });
+    it('returns root datasets sorted newest first', async () => {
+        const spyReadOverview = vi
+            .spyOn(sdkModule, 'readCollectionsOverview')
+            .mockResolvedValue({
+                data: [
+                    makeDataset({
+                        collection_id: '1',
+                        name: 'Old Dataset',
+                        created_at: new Date('2023-01-01'),
+                        total_sample_count: 10
+                    }),
+                    makeDataset({
+                        collection_id: '2',
+                        name: 'Recent Dataset',
+                        created_at: new Date('2023-02-01'),
+                        total_sample_count: 20
+                    })
+                ],
+                request: undefined,
+                response: undefined
+            });
 
-        await expect(load()).resolves.toBeUndefined();
+        const result = await load();
 
-        expect(spyReadCollections).toHaveBeenCalled();
-
-        expect(spyRedirect).toHaveBeenCalledWith(
-            307,
-            `/datasets/2/image/2` // Should redirect to the most recent root collection using new route structure
-        );
+        expect(spyReadOverview).toHaveBeenCalled();
+        expect(result.datasets.map((dataset) => dataset.collection_id)).toEqual(['2', '1']);
     });
 
-    it('should filter out child collections and only consider root collections', async () => {
-        const spyRedirect = vi.spyOn(svelteKit, 'redirect');
-        const spyReadCollections = vi.spyOn(sdkModule, 'readCollections').mockResolvedValue({
-            data: [
-                {
-                    collection_id: '1',
-                    name: 'Root Collection',
-                    parent_collection_id: null,
-                    sample_type: SampleType.IMAGE,
-                    created_at: new Date('2023-01-01'),
-                    updated_at: new Date('2023-01-02')
-                },
-                {
-                    collection_id: '2',
-                    name: 'Child Collection',
-                    parent_collection_id: '1',
-                    sample_type: SampleType.IMAGE,
-                    created_at: new Date('2023-02-01'),
-                    updated_at: new Date('2023-02-02')
-                }
-            ],
-            request: undefined,
-            response: undefined
-        });
-
-        await expect(load()).resolves.toBeUndefined();
-
-        expect(spyReadCollections).toHaveBeenCalled();
-
-        expect(spyRedirect).toHaveBeenCalledWith(
-            307,
-            `/datasets/1/image/1` // Should redirect to root collection, not child, using new route structure
-        );
-    });
-
-    it('should throw error when readCollections fails', async () => {
-        const error = new Error('Not Found');
-        vi.spyOn(sdkModule, 'readCollections').mockRejectedValue(error);
-
-        await expect(load()).rejects.toThrow(error);
-    });
-
-    it('should throw error when no collections found', async () => {
-        vi.spyOn(sdkModule, 'readCollections').mockResolvedValue({
-            data: [],
-            request: undefined,
-            response: undefined
-        });
-
-        await expect(load()).rejects.toThrow('No datasets found');
-    });
-
-    it('should throw error when data is undefined', async () => {
-        vi.spyOn(sdkModule, 'readCollections').mockResolvedValue({
+    it('returns an empty list when data is undefined', async () => {
+        vi.spyOn(sdkModule, 'readCollectionsOverview').mockResolvedValue({
             data: undefined,
             request: undefined,
             response: undefined
         });
 
-        await expect(load()).rejects.toThrow('No datasets found');
+        const result = await load();
+
+        expect(result.datasets).toEqual([]);
     });
 
-    it('should throw error when no root collections exist', async () => {
-        vi.spyOn(sdkModule, 'readCollections').mockResolvedValue({
-            data: [
-                {
-                    collection_id: '1',
-                    name: 'Child Collection 1',
-                    parent_collection_id: 'some-parent',
-                    sample_type: SampleType.IMAGE,
-                    created_at: new Date('2023-01-01'),
-                    updated_at: new Date('2023-01-02')
-                },
-                {
-                    collection_id: '2',
-                    name: 'Child Collection 2',
-                    parent_collection_id: 'some-parent',
-                    sample_type: SampleType.IMAGE,
-                    created_at: new Date('2023-02-01'),
-                    updated_at: new Date('2023-02-02')
+    it('propagates errors when readCollectionsOverview fails', async () => {
+        const error = new Error('Not Found');
+        vi.spyOn(sdkModule, 'readCollectionsOverview').mockRejectedValue(error);
+
+        await expect(load()).rejects.toThrow(error);
+    });
+});
+
+describe('dataset picker page', () => {
+    it('renders one link per dataset pointing at its collection route', () => {
+        render(Page, {
+            props: {
+                data: {
+                    datasets: [
+                        makeDataset({
+                            collection_id: 'abc',
+                            name: 'My Images',
+                            sample_type: SampleType.IMAGE,
+                            total_sample_count: 1234
+                        }),
+                        makeDataset({
+                            collection_id: 'def',
+                            name: 'My Videos',
+                            sample_type: SampleType.VIDEO,
+                            total_sample_count: 1
+                        })
+                    ]
                 }
-            ],
-            request: undefined,
-            response: undefined
+            }
         });
 
-        await expect(load()).rejects.toThrow('No valid root collection found');
+        const items = screen.getAllByTestId('dataset-picker-item');
+        expect(items).toHaveLength(2);
+        expect(items[0]).toHaveAttribute('href', '/datasets/abc/image/abc');
+        expect(items[0]).toHaveTextContent('My Images');
+        expect(items[0]).toHaveTextContent(`${(1234).toLocaleString()} image samples`);
+        expect(items[1]).toHaveAttribute('href', '/datasets/def/video/def');
+        expect(items[1]).toHaveTextContent('1 video sample');
+    });
+
+    it('renders an empty state when there are no datasets', () => {
+        render(Page, { props: { data: { datasets: [] } } });
+
+        expect(screen.getByTestId('dataset-picker-empty')).toBeInTheDocument();
+        expect(screen.queryByTestId('dataset-picker-list')).not.toBeInTheDocument();
     });
 });

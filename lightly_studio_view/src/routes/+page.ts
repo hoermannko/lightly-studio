@@ -1,24 +1,13 @@
-import { readCollections } from '$lib/api/lightly_studio_local/sdk.gen';
-import { redirect } from '@sveltejs/kit';
+import { readCollectionsOverview } from '$lib/api/lightly_studio_local/sdk.gen';
+import type { PageLoad } from './$types';
 
-export const load = async () => {
-    const { data } = await readCollections();
+export const load: PageLoad = async () => {
+    const { data } = await readCollectionsOverview();
 
-    if (!data || data.length === 0) {
-        throw new Error('No datasets found');
-    }
-    const mostRecentRootDataset = data
-        .filter((collection) => collection.parent_collection_id == null)
-        .toSorted(
-            (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-        )[0];
-
-    if (!mostRecentRootDataset?.collection_id) {
-        throw new Error('No valid root collection found');
-    }
-
-    redirect(
-        307,
-        `/datasets/${mostRecentRootDataset.collection_id}/${mostRecentRootDataset.sample_type.toLowerCase()}/${mostRecentRootDataset.collection_id}`
+    // Newest first (the API already orders by created_at desc; sort defensively).
+    const datasets = (data ?? []).toSorted(
+        (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
     );
+
+    return { datasets };
 };
