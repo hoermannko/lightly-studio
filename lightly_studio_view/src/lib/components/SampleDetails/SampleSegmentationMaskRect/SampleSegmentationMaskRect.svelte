@@ -213,6 +213,14 @@
 
     const handleStrokeComplete = (e: PointerEvent) => {
         releasePointerCapture(e);
+
+        // No stroke in progress (e.g. Ctrl + drag panned instead) — nothing to
+        // commit, and reading the empty canvas would clobber the local base mask.
+        if (!annotationLabelContext.isDrawing) {
+            resetPreviewState({ clearDrawing: false });
+            return;
+        }
+
         resetPreviewState({ clearDrawing: false });
 
         const targetAnnotation = resolveSelectedAnnotation();
@@ -329,6 +337,9 @@
     onpointerup={handleStrokeComplete}
     onpointercancel={handleStrokeCancel}
     onpointerdown={(e) => {
+        // Ctrl + drag pans the image (handled by the zoom container) — no stroke.
+        if (e.ctrlKey || e.metaKey) return;
+
         e.currentTarget?.setPointerCapture?.(e.pointerId);
 
         const point = getImageCoordsFromMouse(e, interactionRect, sample.width, sample.height);

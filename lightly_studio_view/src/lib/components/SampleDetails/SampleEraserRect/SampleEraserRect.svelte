@@ -270,6 +270,9 @@
     {sample}
     cursor="crosshair"
     onpointerdown={(e) => {
+        // Ctrl + drag pans the image (handled by the zoom container) — no stroke.
+        if (e.ctrlKey || e.metaKey) return;
+
         e.currentTarget?.setPointerCapture?.(e.pointerId);
 
         if (!annotationLabelContext.annotationId)

@@ -55,13 +55,16 @@
         const target = event.target as HTMLElement;
 
         if (target?.isContentEditable || isInputElement(target)) return;
-        if (!event.altKey) return;
-        if (event.deltaY === 0) return;
+        if (!event.shiftKey) return;
+        // Browsers convert Shift + scroll into a horizontal wheel event, so
+        // fall back to deltaX when deltaY is empty.
+        const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+        if (delta === 0) return;
 
         clearTimeout(onWheelTimeout);
         setIsChangingBrushSize(true);
 
-        const direction = event.deltaY < 0 ? 1 : -1;
+        const direction = delta < 0 ? 1 : -1;
         const nextSize = clampBrushSize(
             sampleDetailsToolbarContext.brush.size + direction * WHEEL_STEP
         );

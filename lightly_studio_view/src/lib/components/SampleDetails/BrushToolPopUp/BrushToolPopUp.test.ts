@@ -105,45 +105,53 @@ describe('BrushTool component', () => {
         expect(mockContext.brush.size).toBe(42);
     });
 
-    it('increases brush size when pressing Alt and scrolling up', async () => {
+    it('increases brush size when pressing Shift and scrolling up', async () => {
         render(BrushTool);
 
-        await fireEvent.wheel(window, { deltaY: -100, altKey: true });
+        await fireEvent.wheel(window, { deltaY: -100, shiftKey: true });
 
         expect(mockContext.brush.size).toBe(11);
     });
 
-    it('decreases brush size when pressing Alt and scrolling down', async () => {
+    it('decreases brush size when pressing Shift and scrolling down', async () => {
         render(BrushTool);
 
-        await fireEvent.wheel(window, { deltaY: 100, altKey: true });
+        await fireEvent.wheel(window, { deltaY: 100, shiftKey: true });
 
         expect(mockContext.brush.size).toBe(9);
     });
 
-    it('does not update brush size when pressing Alt and scrolling horizontally', async () => {
+    it('updates brush size when the browser reports Shift + scroll as horizontal delta', async () => {
         render(BrushTool);
 
-        await fireEvent.wheel(window, { deltaX: 100, deltaY: 0, altKey: true });
+        await fireEvent.wheel(window, { deltaX: -100, deltaY: 0, shiftKey: true });
+
+        expect(mockContext.brush.size).toBe(11);
+    });
+
+    it('does not update brush size when pressing Shift without any scroll delta', async () => {
+        render(BrushTool);
+
+        await fireEvent.wheel(window, { deltaX: 0, deltaY: 0, shiftKey: true });
 
         expect(mockContext.brush.size).toBe(10);
         expect(mockAnnotationLabelContext.isChangingBrushSize).toBe(false);
     });
 
-    it('updates brush size when pressing Alt and scrolling outside the popup', async () => {
+    it('updates brush size when pressing Shift and scrolling outside the popup', async () => {
         render(BrushTool);
 
-        await fireEvent.wheel(document.body, { deltaY: -100, altKey: true });
+        await fireEvent.wheel(document.body, { deltaY: -100, shiftKey: true });
 
         expect(mockContext.brush.size).toBe(11);
     });
 
-    it('toggles changing brush size flag while handling Alt + wheel', async () => {
+    it('toggles changing brush size flag while handling Shift + wheel', async () => {
         vi.useFakeTimers();
         try {
             render(BrushTool);
 
-            await fireEvent.wheel(window, { deltaY: -100, altKey: true });
+            await fireEvent.wheel(window, { deltaY: -100, shiftKey: true });
             expect(mockAnnotationLabelContext.isChangingBrushSize).toBe(true);
 
             vi.advanceTimersByTime(100);
@@ -153,19 +161,19 @@ describe('BrushTool component', () => {
         }
     });
 
-    it('keeps brush size within min/max bounds when pressing Alt and scrolling', async () => {
+    it('keeps brush size within min/max bounds when pressing Shift and scrolling', async () => {
         render(BrushTool);
 
         mockContext.brush.size = 1;
-        await fireEvent.wheel(window, { deltaY: 100, altKey: true });
+        await fireEvent.wheel(window, { deltaY: 100, shiftKey: true });
         expect(mockContext.brush.size).toBe(1);
 
         mockContext.brush.size = 100;
-        await fireEvent.wheel(window, { deltaY: -100, altKey: true });
+        await fireEvent.wheel(window, { deltaY: -100, shiftKey: true });
         expect(mockContext.brush.size).toBe(100);
     });
 
-    it('does not update brush size when Alt is not pressed', async () => {
+    it('does not update brush size when Shift is not pressed', async () => {
         render(BrushTool);
 
         await fireEvent.wheel(window, { deltaY: -100 });
@@ -177,7 +185,7 @@ describe('BrushTool component', () => {
         const { getByRole } = render(BrushTool);
         const slider = getByRole('slider');
 
-        await fireEvent.wheel(slider, { deltaY: -100, altKey: true });
+        await fireEvent.wheel(slider, { deltaY: -100, shiftKey: true });
 
         expect(mockContext.brush.size).toBe(10);
     });

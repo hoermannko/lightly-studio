@@ -21,9 +21,7 @@ export const getAllowOverlappingMasks = (): boolean => {
     try {
         // Default ON: only an explicit 'false' (set via the settings switch)
         // re-enables the stock overlap carving.
-        return (
-            globalThis.localStorage?.getItem(ALLOW_OVERLAPPING_MASKS_STORAGE_KEY) !== 'false'
-        );
+        return globalThis.localStorage?.getItem(ALLOW_OVERLAPPING_MASKS_STORAGE_KEY) !== 'false';
     } catch {
         return true;
     }

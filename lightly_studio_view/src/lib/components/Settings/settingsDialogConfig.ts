@@ -52,5 +52,11 @@ export const shortcutSettings: readonly ShortcutSettingConfig[] = [
 
 /** Non-recordable shortcut rows (static display only). */
 export const staticShortcuts: readonly StaticShortcutConfig[] = [
-    { id: 'change-brush-size', label: 'Change brush size', displayValue: 'Alt + scroll' }
+    { id: 'change-brush-size', label: 'Change brush size', displayValue: 'Shift + scroll' },
+    { id: 'reset-zoom', label: 'Reset zoom', displayValue: 'Z' },
+    {
+        id: 'delete-selected-annotation',
+        label: 'Delete selected annotation',
+        displayValue: 'Delete'
+    }
 ] as const;

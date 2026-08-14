@@ -221,7 +221,8 @@ describe('SettingsDialog', () => {
             'toolbar-segmentation-mask',
             'toolbar-brush-mode',
             'toolbar-eraser-mode',
-            'change-brush-size'
+            'change-brush-size',
+            'reset-zoom'
         ];
 
         for (const id of ids) {

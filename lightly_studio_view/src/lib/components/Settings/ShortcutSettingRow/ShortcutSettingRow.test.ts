@@ -42,7 +42,7 @@ describe('ShortcutSettingRow', () => {
             props: {
                 id: 'test-key',
                 label: 'Test Shortcut',
-                value: 'Alt + scroll',
+                value: 'Shift + scroll',
                 isRecording: false,
                 disabled: true
             }

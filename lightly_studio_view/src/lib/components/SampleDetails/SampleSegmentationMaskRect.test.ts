@@ -271,6 +271,39 @@ describe('SampleSegmentationMaskRect', () => {
         expect(committedSampleIds).toEqual(['sample-2']);
     });
 
+    it('does not start a stroke on Ctrl + pointerdown (pan gesture)', async () => {
+        const { container } = render(SampleSegmentationMaskRect, {
+            props: {
+                ...baseProps,
+                sampleId: 'sample-1',
+                sample: { width: 100, height: 100, annotations: [] }
+            }
+        });
+
+        const drawingRect = getDrawingRect(container);
+
+        // jsdom lacks PointerEvent, and fireEvent.pointerDown's plain-Event
+        // fallback drops modifier keys — dispatch a MouseEvent-based
+        // pointerdown so ctrlKey survives.
+        await fireEvent(
+            drawingRect,
+            new MouseEvent('pointerdown', {
+                bubbles: true,
+                cancelable: true,
+                clientX: 20,
+                clientY: 20,
+                ctrlKey: true
+            })
+        );
+
+        expect(setIsDrawing).not.toHaveBeenCalledWith(true);
+        expect(requestAnimationFrame).not.toHaveBeenCalled();
+
+        await fireEvent.pointerUp(drawingRect, { pointerId: 1, ctrlKey: true });
+
+        expect(committedSampleIds).toEqual([]);
+    });
+
     it('renders preview only after the animation frame callback runs', async () => {
         const { container } = render(SampleSegmentationMaskRect, {
             props: {

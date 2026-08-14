@@ -3,6 +3,7 @@
     import 'd3-transition';
     import { zoom as D3zoom, zoomIdentity, type D3ZoomEvent, type ZoomBehavior } from 'd3-zoom';
     import { onMount, type Snippet } from 'svelte';
+    import { isTextInputTarget } from '$lib/utils';
     import { unscale } from './unscale';
     import { useKeyboardPan } from './useKeyboardPan';
     import ZoomPanel from '../ZoomPanel/ZoomPanel.svelte';
@@ -166,9 +167,11 @@
             })
             .filter((event: MouseEvent | WheelEvent) => {
                 if (!panEnabled || !zoomEnabled) return false;
-                // Allow wheel events, touch events, and mouse events (except right click)
+                // Allow wheel events, touch events, and mouse events (except right click).
+                // Ctrl + left drag is an explicit pan gesture — edit tools (brush,
+                // eraser, bounding box) ignore Ctrl+pointerdown so it falls through here.
                 return (
-                    (!event.ctrlKey || event.type === 'wheel') &&
+                    (!event.ctrlKey || event.type === 'wheel' || event.type === 'mousedown') &&
                     !event.button &&
                     !(event.type === 'mousedown' && event.button === 2)
                 );
@@ -198,6 +201,19 @@
             activeFocusedBoundingBox = resetTargetBoundingBox;
         }
         resetZoom();
+    };
+
+    const RESET_ZOOM_KEY = 'z';
+
+    const handleResetShortcutKeyDown = (event: KeyboardEvent) => {
+        if (!zoomEnabled) return;
+        // Bare key only — leave Ctrl/Cmd+Z (undo) and other combos alone.
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (isTextInputTarget(event.target)) return;
+        if (event.key.toLowerCase() !== RESET_ZOOM_KEY) return;
+
+        event.preventDefault();
+        handleZoomReset();
     };
 
     const resetTransform = () => {
@@ -294,6 +310,7 @@
 </div>
 
 <svelte:window
+    onkeydown={handleResetShortcutKeyDown}
     onkeydowncapture={handleWindowKeyDown}
     onkeyupcapture={handleWindowKeyUp}
     onmousedown={handleWindowMouseDown}
