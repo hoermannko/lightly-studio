@@ -1,5 +1,5 @@
 import type { AnnotationView } from '$lib/api/lightly_studio_local';
-import { render, screen, within } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SampleDetailsAnnotationSegment from './SampleDetailsAnnotationSegment.svelte';
@@ -8,8 +8,12 @@ const mocks = vi.hoisted(() => ({
     collections: [] as { collection_id: string; name: string }[],
     selectedCollectionIds: [] as string[],
     lastCreatedAnnotationId: null as string | null,
+    selectedAnnotationId: null as string | null,
     seedSelectionIfNeeded: vi.fn(),
-    enforceColoringByClassStore: undefined as unknown as { set: (value: boolean) => void }
+    deleteAnnotation: vi.fn(),
+    enforceColoringByClassStore: undefined as unknown as { set: (value: boolean) => void },
+    isEditingMode: undefined as unknown as { set: (value: boolean) => void },
+    deleteAnnotationsBySource: vi.fn()
 }));
 
 // Replace the heavy per-annotation row with a lightweight stub.
@@ -36,17 +40,23 @@ vi.mock('$lib/hooks/useAnnotationCollectionsFilter/useAnnotationCollectionsFilte
     };
 });
 
-vi.mock('$lib/hooks/useGlobalStorage', () => ({
-    useGlobalStorage: vi.fn(() => ({
-        addReversibleAction: vi.fn(),
-        updateLastAnnotationLabel: vi.fn()
-    }))
-}));
+vi.mock('$lib/hooks/useGlobalStorage', async () => {
+    const { writable } = await import('svelte/store');
+    const isEditingMode = writable(false);
+    mocks.isEditingMode = isEditingMode;
+    return {
+        useGlobalStorage: vi.fn(() => ({
+            addReversibleAction: vi.fn(),
+            updateLastAnnotationLabel: vi.fn(),
+            isEditingMode
+        }))
+    };
+});
 
 vi.mock('$lib/contexts/SampleDetailsAnnotation.svelte', () => ({
     useAnnotationLabelContext: vi.fn(() => ({
         context: {
-            annotationId: null,
+            annotationId: mocks.selectedAnnotationId,
             lockedAnnotationIds: new Set<string>(),
             lastCreatedAnnotationId: mocks.lastCreatedAnnotationId,
             annotationType: null
@@ -67,7 +77,13 @@ vi.mock('$lib/hooks/useCreateAnnotation/useCreateAnnotation', () => ({
 }));
 
 vi.mock('$lib/hooks/useDeleteAnnotation/useDeleteAnnotation', () => ({
-    useDeleteAnnotation: vi.fn(() => ({ deleteAnnotation: vi.fn() }))
+    useDeleteAnnotation: vi.fn(() => ({ deleteAnnotation: mocks.deleteAnnotation }))
+}));
+
+vi.mock('$lib/hooks/useDeleteAnnotationsBySource/useDeleteAnnotationsBySource', () => ({
+    useDeleteAnnotationsBySource: vi.fn(() => ({
+        deleteAnnotationsBySource: mocks.deleteAnnotationsBySource
+    }))
 }));
 
 vi.mock('$lib/hooks/useAnnotationSelection/useAnnotationSelection', () => ({
@@ -122,11 +138,31 @@ describe('SampleDetailsAnnotationSegment', () => {
         mocks.collections = [];
         mocks.selectedCollectionIds = [];
         mocks.lastCreatedAnnotationId = null;
+        mocks.selectedAnnotationId = null;
         mocks.enforceColoringByClassStore.set(false);
+        mocks.isEditingMode.set(false);
+        mocks.deleteAnnotationsBySource.mockResolvedValue(0);
+        mocks.deleteAnnotation.mockResolvedValue(undefined);
     });
 
-    it('renders a flat list without source groups when there is a single source', () => {
+    it('renders a group header even when there is a single source', () => {
         mocks.collections = [groundTruthSource];
+        const annotations = [
+            createAnnotation('a1', groundTruthSource.collection_id, 'cat'),
+            createAnnotation('a2', groundTruthSource.collection_id, 'dog')
+        ];
+
+        render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+
+        expect(screen.getAllByTestId('mock-annotation-row')).toHaveLength(2);
+        const headers = screen.getAllByTestId('annotation-source-group-header');
+        expect(headers).toHaveLength(1);
+        expect(headers[0]).toHaveTextContent(groundTruthSource.name);
+        expect(headers[0]).toHaveTextContent('2');
+    });
+
+    it('renders a flat list without source groups while the sources are unavailable', () => {
+        mocks.collections = [];
         const annotations = [
             createAnnotation('a1', groundTruthSource.collection_id, 'cat'),
             createAnnotation('a2', groundTruthSource.collection_id, 'dog')
@@ -416,6 +452,147 @@ describe('SampleDetailsAnnotationSegment', () => {
             // Rows receive class-based coloring (colorBySource = false).
             expect(getRow('gt-1')).toHaveAttribute('data-color-by-source', 'false');
             expect(getRow('pred-1')).toHaveAttribute('data-color-by-source', 'false');
+        });
+    });
+
+    describe('deleting all annotations of a source', () => {
+        const annotations = [
+            createAnnotation('gt-1', groundTruthSource.collection_id, 'cat'),
+            createAnnotation('gt-2', groundTruthSource.collection_id, 'dog'),
+            createAnnotation('pred-1', predictionsSource.collection_id, 'cat')
+        ];
+
+        beforeEach(() => {
+            mocks.collections = [groundTruthSource, predictionsSource];
+            mocks.selectedCollectionIds = [
+                groundTruthSource.collection_id,
+                predictionsSource.collection_id
+            ];
+            mocks.isEditingMode.set(true);
+            mocks.deleteAnnotationsBySource.mockResolvedValue(2);
+        });
+
+        it('shows a delete trash icon per source group in editing mode', () => {
+            render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+
+            expect(screen.getAllByTestId('source-group-delete')).toHaveLength(2);
+        });
+
+        it('hides the delete trash icons outside editing mode', () => {
+            mocks.isEditingMode.set(false);
+
+            render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+
+            expect(screen.queryByTestId('source-group-delete')).not.toBeInTheDocument();
+        });
+
+        it('hides the delete trash icon for the unknown-source group', () => {
+            const withUnknown = [
+                ...annotations,
+                createAnnotation('u-1', 'source-not-in-list', 'cat')
+            ];
+
+            render(SampleDetailsAnnotationSegment, {
+                props: { ...defaultProps, annotations: withUnknown }
+            });
+
+            // Both known groups offer deletion, the fallback "Unknown source" group does not.
+            expect(screen.getAllByTestId('annotation-source-group-header')).toHaveLength(3);
+            expect(screen.getAllByTestId('source-group-delete')).toHaveLength(2);
+        });
+
+        it('deletes the source annotations for the sample after confirming', async () => {
+            const user = userEvent.setup();
+            const refetch = vi.fn();
+
+            render(SampleDetailsAnnotationSegment, {
+                props: { ...defaultProps, annotations, refetch }
+            });
+
+            // Groups are rendered in source order: Ground truth first.
+            await user.click(screen.getAllByTestId('source-group-delete')[0]);
+            await user.click(screen.getByTestId('confirm-delete-source-annotations'));
+
+            expect(mocks.deleteAnnotationsBySource).toHaveBeenCalledOnce();
+            expect(mocks.deleteAnnotationsBySource).toHaveBeenCalledWith({
+                annotationCollectionId: groundTruthSource.collection_id,
+                parentSampleId: 'sample-1'
+            });
+            await waitFor(() => expect(refetch).toHaveBeenCalledOnce());
+        });
+
+        it('does not delete when cancelling the confirmation', async () => {
+            const user = userEvent.setup();
+            const refetch = vi.fn();
+
+            render(SampleDetailsAnnotationSegment, {
+                props: { ...defaultProps, annotations, refetch }
+            });
+
+            await user.click(screen.getAllByTestId('source-group-delete')[0]);
+            await user.click(screen.getByText('Cancel'));
+
+            expect(mocks.deleteAnnotationsBySource).not.toHaveBeenCalled();
+            expect(refetch).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('delete key shortcut', () => {
+        const annotations = [
+            createAnnotation('a1', groundTruthSource.collection_id, 'cat'),
+            createAnnotation('a2', groundTruthSource.collection_id, 'dog')
+        ];
+
+        it('deletes the selected annotation when Delete is pressed in editing mode', async () => {
+            const user = userEvent.setup();
+            mocks.selectedAnnotationId = 'a1';
+
+            render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+            mocks.isEditingMode.set(true);
+
+            await user.keyboard('{Delete}');
+
+            await waitFor(() => expect(mocks.deleteAnnotation).toHaveBeenCalledWith('a1'));
+            expect(mocks.deleteAnnotation).toHaveBeenCalledOnce();
+        });
+
+        it('ignores the Delete key outside editing mode', async () => {
+            const user = userEvent.setup();
+            mocks.selectedAnnotationId = 'a1';
+
+            render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+
+            await user.keyboard('{Delete}');
+
+            expect(mocks.deleteAnnotation).not.toHaveBeenCalled();
+        });
+
+        it('ignores the Delete key when no annotation is selected', async () => {
+            const user = userEvent.setup();
+
+            render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+            mocks.isEditingMode.set(true);
+
+            await user.keyboard('{Delete}');
+
+            expect(mocks.deleteAnnotation).not.toHaveBeenCalled();
+        });
+
+        it('ignores the Delete key while typing in a text input', async () => {
+            const user = userEvent.setup();
+            mocks.selectedAnnotationId = 'a1';
+
+            render(SampleDetailsAnnotationSegment, { props: { ...defaultProps, annotations } });
+            mocks.isEditingMode.set(true);
+
+            const input = document.createElement('input');
+            document.body.appendChild(input);
+            input.focus();
+
+            await user.keyboard('{Delete}');
+
+            expect(mocks.deleteAnnotation).not.toHaveBeenCalled();
+            input.remove();
         });
     });
 });

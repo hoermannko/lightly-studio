@@ -1,6 +1,15 @@
 """Resolvers for database operations."""
 
 from lightly_studio.resolvers.annotation_resolver.create_many import create_many
+from lightly_studio.resolvers.annotation_resolver.delete_all_by_annotation_label_id import (
+    delete_all_by_annotation_label_id,
+)
+from lightly_studio.resolvers.annotation_resolver.delete_all_by_collection_id import (
+    delete_all_by_collection_id,
+)
+from lightly_studio.resolvers.annotation_resolver.delete_all_by_collection_id_and_parent_sample_id import (  # noqa: E501
+    delete_all_by_collection_id_and_parent_sample_id,
+)
 from lightly_studio.resolvers.annotation_resolver.delete_annotation import (
     delete_annotation,
 )
@@ -55,6 +64,9 @@ __all__ = [
     "AnnotationCrop",
     "build_sample_ids_query",
     "create_many",
+    "delete_all_by_annotation_label_id",
+    "delete_all_by_collection_id",
+    "delete_all_by_collection_id_and_parent_sample_id",
     "delete_annotation",
     "delete_annotations",
     "get_adjacent_annotations",

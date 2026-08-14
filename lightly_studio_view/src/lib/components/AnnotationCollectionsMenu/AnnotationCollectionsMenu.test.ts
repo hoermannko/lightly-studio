@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { type Writable } from 'svelte/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AnnotationCollectionsMenu from './AnnotationCollectionsMenu.svelte';
@@ -8,7 +9,14 @@ const mocks = vi.hoisted(() => ({
     selectedCollectionIds: null as unknown as Writable<string[]>,
     setSelectedCollectionIds: vi.fn(),
     seedSelectionIfNeeded: vi.fn(),
-    enforceColoringByClassStore: null as unknown as Writable<boolean>
+    enforceColoringByClassStore: null as unknown as Writable<boolean>,
+    deleteAnnotationSource: vi.fn()
+}));
+
+vi.mock('$lib/hooks/useDeleteAnnotationSource/useDeleteAnnotationSource', () => ({
+    useDeleteAnnotationSource: vi.fn(() => ({
+        deleteAnnotationSource: mocks.deleteAnnotationSource
+    }))
 }));
 
 vi.mock('$lib/hooks/useAnnotationCollections/useAnnotationCollections', () => ({
@@ -132,6 +140,41 @@ describe('AnnotationCollectionsMenu', () => {
 
         expect(screen.queryByTestId('color-marker-Dogs')).not.toBeInTheDocument();
         expect(screen.queryByTestId('color-marker-Cats')).not.toBeInTheDocument();
+    });
+
+    it('deletes a source after confirming the delete popover', async () => {
+        mocks.collections = [
+            { collection_id: 'c1', name: 'Dogs' },
+            { collection_id: 'c2', name: 'Cats' }
+        ];
+        mocks.selectedCollectionIds.set(['c1', 'c2']);
+        mocks.deleteAnnotationSource.mockResolvedValue(3);
+        const user = userEvent.setup();
+        render(AnnotationCollectionsMenu, defaultProps);
+
+        await user.click(screen.getByTestId('annotation-source-delete-Dogs'));
+        await user.click(screen.getByTestId('confirm-delete-annotation-source'));
+
+        expect(mocks.deleteAnnotationSource).toHaveBeenCalledWith({
+            annotationCollectionId: 'c1'
+        });
+        // The deleted source is removed from the active source filter.
+        expect(mocks.setSelectedCollectionIds).toHaveBeenLastCalledWith(['c2']);
+    });
+
+    it('does not delete a source when the popover is cancelled', async () => {
+        mocks.collections = [
+            { collection_id: 'c1', name: 'Dogs' },
+            { collection_id: 'c2', name: 'Cats' }
+        ];
+        const user = userEvent.setup();
+        render(AnnotationCollectionsMenu, defaultProps);
+
+        await user.click(screen.getByTestId('annotation-source-delete-Dogs'));
+        await user.click(screen.getByText('Cancel'));
+
+        expect(mocks.deleteAnnotationSource).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('confirm-delete-annotation-source')).not.toBeInTheDocument();
     });
 
     it('calls setSelectedCollectionIds with empty array when all collections are deselected', async () => {

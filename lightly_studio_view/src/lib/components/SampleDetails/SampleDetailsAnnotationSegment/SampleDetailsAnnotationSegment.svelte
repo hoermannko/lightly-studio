@@ -13,15 +13,18 @@
     import { useCreateAnnotation } from '$lib/hooks/useCreateAnnotation/useCreateAnnotation';
     import { toast } from 'svelte-sonner';
     import { useDeleteAnnotation } from '$lib/hooks/useDeleteAnnotation/useDeleteAnnotation';
+    import { useDeleteAnnotationsBySource } from '$lib/hooks/useDeleteAnnotationsBySource/useDeleteAnnotationsBySource';
     import { useAnnotationLabelContext } from '$lib/contexts/SampleDetailsAnnotation.svelte';
     import { useAnnotationSelection } from '$lib/hooks/useAnnotationSelection/useAnnotationSelection';
-    import { countVisibleSources, resolveEffectiveColorBySource } from '$lib/utils';
+    import { countVisibleSources, isTextInputTarget, resolveEffectiveColorBySource } from '$lib/utils';
     import {
         areAllAnnotationsHidden,
         computeSeededHiddenIds,
         groupAnnotationsBySource,
         isSourceGroupInitiallyOpen,
-        toggleSourceVisibility
+        toggleSourceVisibility,
+        UNKNOWN_SOURCE_NAME,
+        type AnnotationSourceGroup
     } from './SampleDetailsAnnotationSegment.helpers';
 
     type SampleDetailsAnnotationSegmentProps = {
@@ -42,7 +45,7 @@
         refetch
     }: SampleDetailsAnnotationSegmentProps = $props();
 
-    const { addReversibleAction, updateLastAnnotationLabel } = useGlobalStorage();
+    const { addReversibleAction, updateLastAnnotationLabel, isEditingMode } = useGlobalStorage();
 
     const {
         context: annotationLabelContext,
@@ -57,6 +60,9 @@
         collectionId
     });
     const { deleteAnnotation } = useDeleteAnnotation({
+        collectionId
+    });
+    const { deleteAnnotationsBySource } = useDeleteAnnotationsBySource({
         collectionId
     });
     const { selectAnnotation } = useAnnotationSelection();
@@ -80,7 +86,7 @@
     });
 
     const annotationSources = $derived(annotationCollectionsQuery.data ?? []);
-    const isGrouped = $derived(annotationSources.length > 1);
+    const isGrouped = $derived(annotationSources.length > 0);
     const sourceGroups = $derived(
         isGrouped ? groupAnnotationsBySource(annotationsSort, annotationSources) : []
     );
@@ -186,6 +192,59 @@
         _delete();
     };
 
+    const handleDeleteSourceAnnotations = async (group: AnnotationSourceGroup) => {
+        try {
+            const deletedCount = await deleteAnnotationsBySource({
+                annotationCollectionId: group.id,
+                parentSampleId: sampleId
+            });
+            toast.success(
+                `Deleted ${deletedCount} annotation${deletedCount === 1 ? '' : 's'} from "${group.name}"`
+            );
+
+            const deletedIds = new Set(group.annotations.map((a) => a.sample_id));
+            if (
+                annotationLabelContext.annotationId &&
+                deletedIds.has(annotationLabelContext.annotationId)
+            ) {
+                setAnnotationId(null);
+            }
+            if (
+                annotationLabelContext.lastCreatedAnnotationId &&
+                deletedIds.has(annotationLabelContext.lastCreatedAnnotationId)
+            ) {
+                setLastCreatedAnnotationId(null);
+            }
+            if (annotationLabelContext.lockedAnnotationIds) {
+                setLockedAnnotationIds(
+                    new Set(
+                        [...annotationLabelContext.lockedAnnotationIds].filter(
+                            (id) => !deletedIds.has(id)
+                        )
+                    )
+                );
+            }
+            annotationsIdsToHide = new Set(
+                [...annotationsIdsToHide].filter((id) => !deletedIds.has(id))
+            );
+            refetch();
+        } catch (error) {
+            toast.error('Failed to delete annotations. Please try again.');
+            console.error('Error deleting annotations:', error);
+        }
+    };
+
+    // Delete key removes the annotation selected via the selection tool while editing.
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== 'Delete' || !$isEditingMode || isTextInputTarget(event.target)) return;
+
+        const selectedAnnotationId = annotationLabelContext.annotationId;
+        if (!selectedAnnotationId) return;
+
+        event.preventDefault();
+        handleDeleteAnnotation(selectedAnnotationId);
+    };
+
     const onToggleShowAnnotation = (annotationId: string) => {
         annotationsIdsToHide = new Set(
             annotationsIdsToHide.has(annotationId)
@@ -198,6 +257,8 @@
         annotationsIdsToHide = toggleSourceVisibility(sourceAnnotations, annotationsIdsToHide);
     };
 </script>
+
+<svelte:window onkeydown={handleWindowKeyDown} />
 
 {#snippet annotationRow(annotation: AnnotationView)}
     <SampleDetailsSidePanelAnnotation
@@ -254,6 +315,9 @@
                         e.stopPropagation();
                         onToggleSourceVisibility(group.annotations);
                     }}
+                    onDeleteAll={$isEditingMode && group.name !== UNKNOWN_SOURCE_NAME
+                        ? () => handleDeleteSourceAnnotations(group)
+                        : undefined}
                 >
                     <div class="flex flex-col gap-2">
                         {#each group.annotations as annotation (annotation.sample_id)}

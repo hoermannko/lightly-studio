@@ -156,4 +156,52 @@ describe('SampleDetailsAnnotationSourceGroup', () => {
         await rerender({ ...defaultProps, initiallyOpen: false, sampleId: 'sample-1' });
         expect(screen.getByTestId('group-content')).toBeInTheDocument();
     });
+
+    it('hides the delete trash icon when onDeleteAll is omitted', () => {
+        render(SampleDetailsAnnotationSourceGroup, { props: defaultProps });
+
+        expect(screen.queryByTestId('source-group-delete')).not.toBeInTheDocument();
+    });
+
+    describe('deleting all annotations of the source', () => {
+        it('opens a confirmation popover without deleting or collapsing the group', async () => {
+            const user = userEvent.setup();
+            const onDeleteAll = vi.fn();
+            render(SampleDetailsAnnotationSourceGroup, { props: { ...defaultProps, onDeleteAll } });
+
+            await user.click(screen.getByTestId('source-group-delete'));
+
+            expect(screen.getByTestId('confirm-delete-source-annotations')).toBeInTheDocument();
+            expect(onDeleteAll).not.toHaveBeenCalled();
+            expect(screen.getByTestId('group-content')).toBeInTheDocument();
+        });
+
+        it('calls onDeleteAll once and closes the popover when confirming', async () => {
+            const user = userEvent.setup();
+            const onDeleteAll = vi.fn();
+            render(SampleDetailsAnnotationSourceGroup, { props: { ...defaultProps, onDeleteAll } });
+
+            await user.click(screen.getByTestId('source-group-delete'));
+            await user.click(screen.getByTestId('confirm-delete-source-annotations'));
+
+            expect(onDeleteAll).toHaveBeenCalledOnce();
+            expect(
+                screen.queryByTestId('confirm-delete-source-annotations')
+            ).not.toBeInTheDocument();
+        });
+
+        it('does not call onDeleteAll when cancelling', async () => {
+            const user = userEvent.setup();
+            const onDeleteAll = vi.fn();
+            render(SampleDetailsAnnotationSourceGroup, { props: { ...defaultProps, onDeleteAll } });
+
+            await user.click(screen.getByTestId('source-group-delete'));
+            await user.click(screen.getByText('Cancel'));
+
+            expect(onDeleteAll).not.toHaveBeenCalled();
+            expect(
+                screen.queryByTestId('confirm-delete-source-annotations')
+            ).not.toBeInTheDocument();
+        });
+    });
 });

@@ -5,7 +5,9 @@
         CollapsibleTrigger
     } from '$lib/components/ui/collapsible';
     import { ColorMarker } from '$lib/components/SideMenu';
-    import { ChevronDown, Eye, EyeOff } from '@lucide/svelte';
+    import { ChevronDown, Eye, EyeOff, Trash2 } from '@lucide/svelte';
+    import { Button } from '$lib/components/ui';
+    import * as Popover from '$lib/components/ui/popover/index.js';
     import { Tooltip } from '$lib/components/ui/tooltip';
     import type { Snippet } from 'svelte';
     import { slide } from 'svelte/transition';
@@ -22,6 +24,8 @@
          * are not drawn on the canvas and so cannot be toggled). */
         allHidden?: boolean;
         onToggleVisibility?: (e: MouseEvent) => void;
+        /** When omitted, the delete trash icon is hidden (e.g. outside editing mode). */
+        onDeleteAll?: () => void;
         children: Snippet;
     }
 
@@ -33,10 +37,12 @@
         showColorMarker,
         allHidden = false,
         onToggleVisibility,
+        onDeleteAll,
         children
     }: Props = $props();
 
     let open = $state(initiallyOpen);
+    let showDeleteConfirmation = $state(false);
 
     // The component is reused across samples (the parent's {#each} is keyed by source id), so
     // re-apply the seeded collapse on sample change. Tracked by sampleId so a manual toggle
@@ -100,6 +106,44 @@
                     </Tooltip>
                 {/if}
             </div>
+        {/if}
+        {#if onDeleteAll}
+            <Popover.Root bind:open={showDeleteConfirmation}>
+                <Popover.Trigger>
+                    <Tooltip content="Delete all annotations from this source for this image">
+                        <span
+                            aria-label="Delete all annotations from this source for this image"
+                            class="flex items-center"
+                        >
+                            <Trash2 data-testid="source-group-delete" class="size-4" />
+                        </span>
+                    </Tooltip>
+                </Popover.Trigger>
+                <Popover.Content>
+                    You are going to delete all {count} annotations of "{name}" on this image. This
+                    action cannot be undone.
+                    <div class="mt-2 flex justify-end gap-2">
+                        <Button
+                            variant="destructive"
+                            size="sm"
+                            data-testid="confirm-delete-source-annotations"
+                            onclick={(e: MouseEvent) => {
+                                e.stopPropagation();
+                                onDeleteAll?.();
+                                showDeleteConfirmation = false;
+                            }}>Delete</Button
+                        >
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onclick={(e: MouseEvent) => {
+                                e.stopPropagation();
+                                showDeleteConfirmation = false;
+                            }}>Cancel</Button
+                        >
+                    </div>
+                </Popover.Content>
+            </Popover.Root>
         {/if}
     </div>
     <CollapsibleContent forceMount>

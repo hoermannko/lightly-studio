@@ -2,7 +2,7 @@ import type { AnnotationCollectionView, AnnotationView } from '$lib/api/lightly_
 
 export const UNKNOWN_SOURCE_NAME = 'Unknown source';
 
-interface AnnotationSourceGroup {
+export interface AnnotationSourceGroup {
     id: string;
     name: string;
     annotations: AnnotationView[];

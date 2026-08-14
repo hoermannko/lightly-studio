@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from lightly_studio.api.routes.api.collection import get_and_validate_collection_id
 from lightly_studio.api.routes.api.status import (
+    HTTP_STATUS_CONFLICT,
     HTTP_STATUS_CREATED,
     HTTP_STATUS_NOT_FOUND,
 )
@@ -20,6 +21,7 @@ from lightly_studio.models.annotation_label import (
 )
 from lightly_studio.models.collection import CollectionTable
 from lightly_studio.resolvers import annotation_label_resolver
+from lightly_studio.services import annotations_service
 
 annotations_label_router = APIRouter()
 
@@ -89,6 +91,29 @@ def update_annotation_label(
     session: SessionDep,
 ) -> AnnotationLabelTable:
     """Update an existing annotation label in the database."""
+    existing_label = annotation_label_resolver.get_by_id(session=session, label_id=label_id)
+    if not existing_label:
+        raise HTTPException(
+            status_code=HTTP_STATUS_NOT_FOUND,
+            detail="Annotation label not found",
+        )
+
+    # (annotation_label_name, dataset_id) is unique; renaming onto another
+    # label would fail the constraint, so reject it with a clear error.
+    conflicting_label = annotation_label_resolver.get_by_label_name(
+        session=session,
+        dataset_id=existing_label.dataset_id,
+        label_name=label_input.annotation_label_name,
+    )
+    if conflicting_label and conflicting_label.annotation_label_id != label_id:
+        raise HTTPException(
+            status_code=HTTP_STATUS_CONFLICT,
+            detail=(
+                f'An annotation class named "{label_input.annotation_label_name}" '
+                "already exists in this dataset"
+            ),
+        )
+
     label = annotation_label_resolver.update(
         session=session, label_id=label_id, label_data=label_input
     )
@@ -100,15 +125,29 @@ def update_annotation_label(
     return label
 
 
-@annotations_label_router.delete("/annotation_labels/{label_id}")
+class DeleteAnnotationLabelResponse(BaseModel):
+    """Response for deleting an annotation label with all its annotations."""
+
+    deleted_annotations_count: int
+
+
+@annotations_label_router.delete(
+    "/annotation_labels/{label_id}",
+    response_model=DeleteAnnotationLabelResponse,
+)
 def delete_annotation_label(
     label_id: UUID,
     session: SessionDep,
-) -> dict[str, str]:
-    """Delete an annotation label from the database."""
-    if not annotation_label_resolver.delete(session=session, label_id=label_id):
+) -> DeleteAnnotationLabelResponse:
+    """Delete an annotation label and all annotations carrying it."""
+    try:
+        deleted_count = annotations_service.delete_annotations_by_label(
+            session=session,
+            annotation_label_id=label_id,
+        )
+    except ValueError as e:
         raise HTTPException(
             status_code=HTTP_STATUS_NOT_FOUND,
             detail="Annotation label not found",
-        )
-    return {"status": "deleted"}
+        ) from e
+    return DeleteAnnotationLabelResponse(deleted_annotations_count=deleted_count)
