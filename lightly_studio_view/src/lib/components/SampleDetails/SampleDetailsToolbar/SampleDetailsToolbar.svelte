@@ -9,7 +9,13 @@
     import BrushToolbarButton from '../BrushToolbarButton/BrushToolbarButton.svelte';
     import CursorToolbarButton from '../CursorToolbarButton/CursorToolbarButton.svelte';
     import DragToolbarButton from '../DragToolbarButton/DragToolbarButton.svelte';
+    import MultiSelectToolbarButton from '../MultiSelectToolbarButton/MultiSelectToolbarButton.svelte';
+    import SmartSelectToolbarButton from '../SmartSelectToolbarButton/SmartSelectToolbarButton.svelte';
     import { useSettings } from '$lib/hooks/useSettings';
+
+    // Not configurable via settings yet; the settings schema is backend-defined.
+    const MULTI_SELECT_SHORTCUT = 'v';
+    const SMART_SELECT_SHORTCUT = 'p';
 
     const { showSegmentationTool = true }: { showSegmentationTool?: boolean } = $props();
 
@@ -40,6 +46,13 @@
         } else if (key === $settingsStore.key_toolbar_drag) {
             e.preventDefault();
             onClickDrag();
+        } else if (key === MULTI_SELECT_SHORTCUT) {
+            e.preventDefault();
+            onClickMultiSelect();
+        } else if (key === SMART_SELECT_SHORTCUT) {
+            if (!showSegmentationTool) return;
+            e.preventDefault();
+            onClickSmartSelect();
         }
     };
 
@@ -71,7 +84,8 @@
         setAnnotationType,
         setLastCreatedAnnotationId,
         setIsDrawing,
-        setIsErasing
+        setIsErasing,
+        setMultiSelectedAnnotationIds
     } = useAnnotationLabelContext();
 
     const {
@@ -107,6 +121,14 @@
         if (sampleDetailsToolbarContext.status === 'drag') {
             setAnnotationType(null);
         }
+        // Keep the multi-selection while temporarily panning (Space), drop it for other tools.
+        if (
+            sampleDetailsToolbarContext.status !== 'multi-select' &&
+            sampleDetailsToolbarContext.status !== 'drag' &&
+            annotationLabelContext.multiSelectedAnnotationIds?.size
+        ) {
+            setMultiSelectedAnnotationIds(new Set());
+        }
     });
 
     const onClickBoundingBox = () => {
@@ -120,6 +142,24 @@
 
     const onClickCursor = () => {
         setStatus('cursor');
+    };
+
+    const onClickMultiSelect = () => {
+        if (annotationLabelContext.isOnAnnotationDetailsView) return;
+
+        setStatus('multi-select');
+        setAnnotationType(null);
+        setAnnotationId(null);
+        setLastCreatedAnnotationId(null);
+    };
+
+    const onClickSmartSelect = () => {
+        if (annotationLabelContext.isOnAnnotationDetailsView) return;
+
+        setStatus('smart-select');
+        setAnnotationType(null);
+        setAnnotationId(null);
+        setLastCreatedAnnotationId(null);
     };
 
     const onClickDrag = () => {
@@ -158,6 +198,16 @@
         >
             <CursorToolbarButton onclick={onClickCursor} />
         </SampleDetailsToolbarTooltip>
+        {#if !annotationLabelContext.isOnAnnotationDetailsView}
+            <SampleDetailsToolbarTooltip
+                label="Multi-Select"
+                shortcut={MULTI_SELECT_SHORTCUT.toUpperCase()}
+                action="select multiple annotations"
+                hint="Drag a box, Shift adds, click toggles"
+            >
+                <MultiSelectToolbarButton onclick={onClickMultiSelect} />
+            </SampleDetailsToolbarTooltip>
+        {/if}
         <SampleDetailsToolbarTooltip
             label="Drag"
             shortcut={$settingsStore.key_toolbar_drag.toUpperCase()}
@@ -186,6 +236,16 @@
                     isActive={sampleDetailsToolbarContext.status === 'brush' &&
                         annotationLabelContext.annotationType === AnnotationType.SEGMENTATION_MASK}
                 />
+            </SampleDetailsToolbarTooltip>
+        {/if}
+        {#if showSegmentationTool && !annotationLabelContext.isOnAnnotationDetailsView}
+            <SampleDetailsToolbarTooltip
+                label="Smart Segment (SAM)"
+                shortcut={SMART_SELECT_SHORTCUT.toUpperCase()}
+                action="segment from points"
+                hint="Click adds, Shift+Click removes regions"
+            >
+                <SmartSelectToolbarButton onclick={onClickSmartSelect} />
             </SampleDetailsToolbarTooltip>
         {/if}
     </div>

@@ -9,6 +9,10 @@
     import SampleEraserRect from '../SampleEraserRect/SampleEraserRect.svelte';
     import SampleSegmentationMaskRect from '../SampleSegmentationMaskRect/SampleSegmentationMaskRect.svelte';
     import SampleObjectDetectionRect from '../SampleObjectDetectionRect/SampleObjectDetectionRect.svelte';
+    import SampleMultiSelectRect from '../SampleMultiSelectRect/SampleMultiSelectRect.svelte';
+    import MultiSelectActionBar from '../MultiSelectActionBar/MultiSelectActionBar.svelte';
+    import SampleSmartSelectRect from '../SampleSmartSelectRect/SampleSmartSelectRect.svelte';
+    import SmartSelectPopUp from '../SmartSelectPopUp/SmartSelectPopUp.svelte';
     import { select } from 'd3-selection';
     import {
         countVisibleSources,
@@ -106,6 +110,9 @@
         if (!$isEditingMode) {
             setIsErasing(false);
             setIsDrawing(false);
+            if (annotationLabelContext.multiSelectedAnnotationIds?.size) {
+                setMultiSelectedAnnotationIds(new Set());
+            }
         }
     });
 
@@ -149,6 +156,13 @@
     });
 
     function determineHighlightForAnnotation(annotationId: string) {
+        if (sampleDetailsToolbarContext.status === 'multi-select') {
+            const multiSelectedIds = annotationLabelContext.multiSelectedAnnotationIds;
+            if (!multiSelectedIds?.size) return 'auto';
+
+            return multiSelectedIds.has(annotationId) ? 'active' : 'disabled';
+        }
+
         if (!selectedAnnotationId) return 'auto';
 
         if (selectedAnnotationId === annotationId) return 'active';
@@ -158,7 +172,8 @@
     const {
         context: annotationLabelContext,
         setIsErasing,
-        setIsDrawing
+        setIsDrawing,
+        setMultiSelectedAnnotationIds
     } = useAnnotationLabelContext();
     const { context: sampleDetailsToolbarContext } = useSampleDetailsToolbarContext();
     const annotationTypeInCurrentView = $derived(
@@ -229,6 +244,12 @@
         {#if shouldShowBrushToolPopup}
             <BrushToolPopUp />
         {/if}
+        {#if $isEditingMode && sampleDetailsToolbarContext.status === 'multi-select' && !annotationLabelContext.isOnAnnotationDetailsView}
+            <MultiSelectActionBar {collectionId} annotations={sample.annotations} {refetch} />
+        {/if}
+        {#if $isEditingMode && sampleDetailsToolbarContext.status === 'smart-select' && !annotationLabelContext.isOnAnnotationDetailsView}
+            <SmartSelectPopUp />
+        {/if}
     {/snippet}
     {#snippet zoomPanelRightContent()}
         {#if $isPending}
@@ -268,13 +289,14 @@
                         {sample}
                         {scale}
                         {colorBySource}
-                        highlight={annotationLabelContext.isDrawing
+                        highlight={annotationLabelContext.isDrawing &&
+                        sampleDetailsToolbarContext.status !== 'multi-select'
                             ? 'disabled'
                             : determineHighlightForAnnotation(annotation.sample_id)}
                     />
                 </g>
             {/each}
-            {#if mousePosition && $isEditingMode && (sampleDetailsToolbarContext.status === 'brush' || sampleDetailsToolbarContext.status === 'bounding-box') && !annotationLabelContext.isDrawing && !isHoveringBoundingBox}
+            {#if mousePosition && $isEditingMode && (sampleDetailsToolbarContext.status === 'brush' || sampleDetailsToolbarContext.status === 'bounding-box' || sampleDetailsToolbarContext.status === 'smart-select') && !annotationLabelContext.isDrawing && !isHoveringBoundingBox}
                 <!-- Horizontal crosshair line -->
                 <line
                     x1="0"
@@ -336,6 +358,17 @@
                     {drawerStrokeColor}
                     {refetch}
                     onCreateBoundingBoxPendingChange={handlePendingChange}
+                />
+            {:else if sampleDetailsToolbarContext.status === 'multi-select' && !annotationLabelContext.isOnAnnotationDetailsView}
+                <SampleMultiSelectRect bind:interactionRect {sample} {hideAnnotationsIds} />
+            {:else if sampleDetailsToolbarContext.status === 'smart-select' && !annotationLabelContext.isOnAnnotationDetailsView}
+                <SampleSmartSelectRect
+                    bind:interactionRect
+                    {sample}
+                    {sampleId}
+                    {collectionId}
+                    {scale}
+                    {refetch}
                 />
             {/if}
         {/if}

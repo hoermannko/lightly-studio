@@ -36,6 +36,7 @@ from lightly_studio.api.routes.api import (
     group,
     image,
     image_embedding,
+    interactive_segmentation,
     metadata,
     operator,
     sample,
@@ -142,6 +143,7 @@ api_router.include_router(image.image_router)
 api_router.include_router(sample.sample_router)
 api_router.include_router(annotation_label.annotations_label_router)
 api_router.include_router(annotation.annotations_router)
+api_router.include_router(interactive_segmentation.interactive_segmentation_router)
 api_router.include_router(caption.captions_router)
 api_router.include_router(text_embedding.text_embedding_router)
 api_router.include_router(image_embedding.image_embedding_router)

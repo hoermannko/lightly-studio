@@ -22,6 +22,7 @@
     import SampleDetailsSelectableBox from './SampleDetailsSelectableBox/SampleDetailsSelectableBox.svelte';
     import SampleDetailsImageContainer from './SampleDetailsImageContainer/SampleDetailsImageContainer.svelte';
     import { createAnnotationLabelContext } from '$lib/contexts/SampleDetailsAnnotation.svelte';
+    import { createSmartSelectContext } from '$lib/contexts/SmartSelect.svelte';
     import {
         createSampleDetailsToolbarContext,
         useSampleDetailsToolbarContext,
@@ -85,6 +86,7 @@
         annotationId: isOnAnnotationDetailsView ? sample.annotations![0].sample_id : null
     });
     createSampleDetailsToolbarContext();
+    createSmartSelectContext();
 
     const { context: sampleDetailsToolbarContext, setStatus } = useSampleDetailsToolbarContext();
 
@@ -101,7 +103,11 @@
             // Check for escape key
             case get(settingsStore).key_go_back:
                 if ($isEditingMode) {
-                    if (annotationLabelContext.annotationType) {
+                    if (
+                        annotationLabelContext.annotationType ||
+                        sampleDetailsToolbarContext.status === 'multi-select' ||
+                        sampleDetailsToolbarContext.status === 'smart-select'
+                    ) {
                         setStatus('cursor');
                     }
                 } else {
@@ -152,6 +158,7 @@
     afterNavigate(() => {
         annotationLabelContext.annotationId = undefined;
         annotationLabelContext.lastCreatedAnnotationId = undefined;
+        annotationLabelContext.multiSelectedAnnotationIds = new Set();
         clearReversibleActions();
     });
 
