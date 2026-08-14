@@ -24,9 +24,7 @@ describe('useCreateAnnotation', () => {
 
     it('invalidates the annotation counts and the source list after a successful create', async () => {
         vi.mocked(createMutation).mockReturnValue({
-            mutate: (_vars: unknown, opts: { onSuccess: (data: unknown) => void }) => {
-                opts.onSuccess({ sample_id: 'created-annotation' });
-            }
+            mutateAsync: (_vars: unknown) => Promise.resolve({ sample_id: 'created-annotation' })
         } as unknown as ReturnType<typeof createMutation>);
 
         const { createAnnotation } = useCreateAnnotation({ collectionId: 'col-1' });

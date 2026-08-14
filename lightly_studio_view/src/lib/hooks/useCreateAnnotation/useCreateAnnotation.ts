@@ -24,26 +24,22 @@ export const useCreateAnnotation = ({ collectionId }: { collectionId: string }) 
         });
     };
 
-    const createAnnotation = (inputs: AnnotationCreateInput) =>
-        new Promise<CreateAnnotationResponse>((resolve, reject) => {
-            mutation.mutate(
-                {
-                    path: {
-                        collection_id: collectionId
-                    },
-                    body: inputs
-                },
-                {
-                    onSuccess: (data) => {
-                        refetch();
-                        resolve(data);
-                    },
-                    onError: (error) => {
-                        reject(error);
-                    }
-                }
-            );
+    // mutateAsync, NOT mutate + callbacks wrapped in a Promise: a mutation
+    // observer only fires mutate-level callbacks for its LATEST call, so
+    // rapid consecutive creates (multi-annotation undo) could hang all but
+    // the last promise even though the requests succeed.
+    const createAnnotation = async (
+        inputs: AnnotationCreateInput
+    ): Promise<CreateAnnotationResponse> => {
+        const data = await mutation.mutateAsync({
+            path: {
+                collection_id: collectionId
+            },
+            body: inputs
         });
+        refetch();
+        return data;
+    };
 
     return {
         createAnnotation

@@ -9,6 +9,9 @@ export type AnnotationLabelContext = {
     lockedAnnotationIds?: Set<string>;
     isAnnotationLocked?: (annotationId?: string | null) => boolean;
 
+    // Annotations selected via the multi-select (marquee) tool.
+    multiSelectedAnnotationIds?: Set<string>;
+
     // Selected annotation label.
     annotationLabel?: string | null;
 
@@ -38,6 +41,7 @@ export function createAnnotationLabelContext(
 ): AnnotationLabelContext {
     const context: AnnotationLabelContext = $state({
         lockedAnnotationIds: new Set<string>(),
+        multiSelectedAnnotationIds: new Set<string>(),
         ...initialValue
     });
 
@@ -59,6 +63,7 @@ export function useAnnotationLabelContext(): {
     setIsChangingBrushSize: (value: boolean) => void;
     setLockedAnnotationIds: (ids: Set<string>) => void;
     isAnnotationLocked: (annotationId?: string | null) => boolean;
+    setMultiSelectedAnnotationIds: (ids: Set<string>) => void;
 } {
     const context = getContext<AnnotationLabelContext>(CONTEXT_KEY);
 
@@ -92,6 +97,10 @@ export function useAnnotationLabelContext(): {
 
     function setLockedAnnotationIds(ids: Set<string>) {
         context.lockedAnnotationIds = ids;
+    }
+
+    function setMultiSelectedAnnotationIds(ids: Set<string>) {
+        context.multiSelectedAnnotationIds = ids;
     }
 
     function isAnnotationLocked(annotationId?: string | null) {
@@ -128,6 +137,7 @@ export function useAnnotationLabelContext(): {
         setIsDragging,
         setLockedAnnotationIds,
         isAnnotationLocked,
-        setIsChangingBrushSize
+        setIsChangingBrushSize,
+        setMultiSelectedAnnotationIds
     };
 }

@@ -13,26 +13,19 @@ export const useDeleteAnnotation = ({ collectionId }: { collectionId: string }) 
         });
     };
 
-    const deleteAnnotation = (annotationId: string) =>
-        new Promise<void>((resolve, reject) => {
-            mutation.mutate(
-                {
-                    path: {
-                        collection_id: collectionId,
-                        annotation_id: annotationId
-                    }
-                },
-                {
-                    onSuccess: () => {
-                        refetch();
-                        resolve();
-                    },
-                    onError: (error) => {
-                        reject(error);
-                    }
-                }
-            );
+    // mutateAsync, NOT mutate + callbacks wrapped in a Promise: a mutation
+    // observer only fires mutate-level callbacks for its LATEST call, so with
+    // concurrent deletes (multi-select) every promise but the last would hang
+    // forever — deletes succeed server-side, but the UI never settles.
+    const deleteAnnotation = async (annotationId: string): Promise<void> => {
+        await mutation.mutateAsync({
+            path: {
+                collection_id: collectionId,
+                annotation_id: annotationId
+            }
         });
+        refetch();
+    };
 
     return {
         deleteAnnotation
