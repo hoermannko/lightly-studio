@@ -21,6 +21,9 @@ from lightly_studio.utils.executor import get_media_executor
 app_router = APIRouter()
 
 JPEG_QUALITY = 75
+# Bounds transient decode memory during scroll bursts: each worker may hold a
+# decoded source image while producing its thumbnail.
+THUMBNAIL_WORKERS = 8
 
 
 @app_router.get("/sample/{sample_id}")
@@ -58,7 +61,7 @@ async def serve_image_by_sample_id(
 
     try:
         content, content_type = await asyncio.get_running_loop().run_in_executor(
-            get_media_executor("image_thumbnail"),
+            get_media_executor("image_thumbnail", max_workers=THUMBNAIL_WORKERS),
             _read_and_transform_image,
             file_path,
             quality,
@@ -126,6 +129,19 @@ def _transform_image(
 
     try:
         with Image.open(io.BytesIO(content)) as image_file:
+            target_size = _fit_size(
+                width=image_file.width,
+                height=image_file.height,
+                max_width=max_width,
+                max_height=max_height,
+            )
+            if target_size is not None:
+                # Let the decoder produce a reduced-scale image directly (JPEG
+                # decodes at 1/2, 1/4 or 1/8 scale; no-op for other formats)
+                # instead of holding the full-resolution bitmap just to shrink
+                # it. 2x headroom mirrors Image.thumbnail's reducing_gap so
+                # the resize below keeps its quality.
+                image_file.draft(None, (target_size[0] * 2, target_size[1] * 2))
             normalized_image = ImageOps.exif_transpose(image_file)
             resized = _resize_image(
                 image=normalized_image,
@@ -156,18 +172,35 @@ def _resize_image(
     max_height: int | None,
 ) -> Image.Image:
     """Resize image while preserving aspect ratio and avoiding upscaling."""
-    max_width = max_width or image.width
-    max_height = max_height or image.height
-    scale = min(max_width / image.width, max_height / image.height, 1)
+    target_size = _fit_size(
+        width=image.width,
+        height=image.height,
+        max_width=max_width,
+        max_height=max_height,
+    )
+    if target_size is None:
+        return image
+    return image.resize(target_size, Image.Resampling.BILINEAR)
+
+
+def _fit_size(
+    width: int,
+    height: int,
+    max_width: int | None,
+    max_height: int | None,
+) -> tuple[int, int] | None:
+    """Aspect-preserving size within the bounds, or None if no downscaling is needed."""
+    max_width = max_width or width
+    max_height = max_height or height
+    scale = min(max_width / width, max_height / height, 1)
 
     if scale == 1:
-        return image
+        return None
 
-    target_size = (
-        max(1, round(image.width * scale)),
-        max(1, round(image.height * scale)),
+    return (
+        max(1, round(width * scale)),
+        max(1, round(height * scale)),
     )
-    return image.resize(target_size, Image.Resampling.BILINEAR)
 
 
 def _get_content_type(file_path: str) -> str:
