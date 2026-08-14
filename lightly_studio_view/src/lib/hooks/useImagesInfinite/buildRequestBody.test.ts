@@ -85,6 +85,22 @@ describe('buildRequestBody', () => {
             expect(result.filters?.sample_filter?.tag_ids).toBeUndefined();
         });
 
+        it('propagates not_tag_ids', () => {
+            const result = buildRequestBody(
+                { collection_id: 'col-1', mode: 'normal', filters: { not_tag_ids: ['t1'] } },
+                0
+            );
+            expect(result.filters?.sample_filter?.not_tag_ids).toEqual(['t1']);
+        });
+
+        it('omits not_tag_ids when empty', () => {
+            const result = buildRequestBody(
+                { collection_id: 'col-1', mode: 'normal', filters: { not_tag_ids: [] } },
+                0
+            );
+            expect(result.filters?.sample_filter?.not_tag_ids).toBeUndefined();
+        });
+
         it('propagates sample_ids', () => {
             const result = buildRequestBody(
                 { collection_id: 'col-1', mode: 'normal', filters: { sample_ids: ['s1'] } },

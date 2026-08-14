@@ -3,7 +3,10 @@
     import { type TextEmbedding, useGlobalStorage } from '$lib/hooks/useGlobalStorage';
     import { useMetadataFilters } from '$lib/hooks/useMetadataFilters/useMetadataFilters';
     import { useSettings } from '$lib/hooks/useSettings';
-    import { useSelectedAnnotationsFilter } from '$lib/hooks/useAnnotationsFilter/useAnnotationsFilter';
+    import {
+        buildSizeFilter,
+        useSelectedAnnotationsFilter
+    } from '$lib/hooks/useAnnotationsFilter/useAnnotationsFilter';
     import { useTags } from '$lib/hooks/useTags/useTags';
     import { routeHelpers } from '$lib/routes';
     import { onMount } from 'svelte';
@@ -36,10 +39,13 @@
     };
     const { collection_id, textEmbedding }: ImagesProps = $props();
 
-    const { selectedAnnotationFilterIdsArray: selectedAnnotationFilterIds } =
-        useSelectedAnnotationsFilter();
+    const {
+        selectedAnnotationFilterIdsArray: selectedAnnotationFilterIds,
+        confidenceFilters,
+        annotationSizeFilter
+    } = useSelectedAnnotationsFilter();
 
-    const { tagsSelected } = useTags({
+    const { tagsSelected, tagsExcluded } = useTags({
         collection_id,
         kind: ['sample']
     });
@@ -63,7 +69,10 @@
             annotation_label_ids: $selectedAnnotationFilterIds?.length
                 ? $selectedAnnotationFilterIds
                 : undefined,
+            confidence_filters: $confidenceFilters,
+            size_filter: buildSizeFilter($annotationSizeFilter),
             tag_ids: $tagsSelected.size > 0 ? Array.from($tagsSelected) : undefined,
+            not_tag_ids: $tagsExcluded.size > 0 ? Array.from($tagsExcluded) : undefined,
             dimensions: $dimensions ?? undefined
         },
         metadata_values: $metadataValues,
@@ -136,8 +145,10 @@
     const filterHash = $derived.by(() => {
         const parts = [
             $selectedAnnotationFilterIds.join(','),
+            `size:${$annotationSizeFilter.min ?? ''}-${$annotationSizeFilter.max ?? ''}`,
             $imageQueryExpression?.query_expr_str || '',
             Array.from($tagsSelected).join(','),
+            Array.from($tagsExcluded).join(','),
             `${$dimensions?.min_width}-${$dimensions?.max_width}`,
             `${$dimensions?.min_height}-${$dimensions?.max_height}`,
             JSON.stringify($metadataValues),

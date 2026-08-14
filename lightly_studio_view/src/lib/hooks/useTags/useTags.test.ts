@@ -244,6 +244,111 @@ describe('useTags Hook', () => {
         expect(get(tags1SelectedAgain).size).toBe(2);
     });
 
+    it('should toggle tag exclusion', () => {
+        const { tagsExcluded, tagExclusionToggle } = useTags({
+            collection_id: 'exclude-collection'
+        });
+
+        tagExclusionToggle('1');
+        expect(get(tagsExcluded).has('1')).toBe(true);
+
+        tagExclusionToggle('1');
+        expect(get(tagsExcluded).has('1')).toBe(false);
+    });
+
+    it('should keep selection and exclusion disjoint', () => {
+        const { tagsSelected, tagsExcluded, tagSelectionToggle, tagExclusionToggle } = useTags({
+            collection_id: 'disjoint-collection'
+        });
+
+        // Excluding a selected tag drops it from the selection.
+        tagSelectionToggle('1');
+        tagExclusionToggle('1');
+        expect(get(tagsSelected).has('1')).toBe(false);
+        expect(get(tagsExcluded).has('1')).toBe(true);
+
+        // Selecting an excluded tag drops it from the exclusion.
+        tagSelectionToggle('1');
+        expect(get(tagsSelected).has('1')).toBe(true);
+        expect(get(tagsExcluded).has('1')).toBe(false);
+    });
+
+    it('should clear exclusions together with selections', () => {
+        const { tagsSelected, tagsExcluded, tagSelectionToggle, tagExclusionToggle, clearTagsSelected } =
+            useTags({ collection_id: 'clear-exclude-collection' });
+
+        tagSelectionToggle('1');
+        tagExclusionToggle('2');
+        clearTagsSelected();
+
+        expect(get(tagsSelected).size).toBe(0);
+        expect(get(tagsExcluded).size).toBe(0);
+    });
+
+    it('should clear a single tag from both selection and exclusion', () => {
+        const { tagsSelected, tagsExcluded, tagSelectionToggle, tagExclusionToggle, clearTagSelected } =
+            useTags({ collection_id: 'clear-single-exclude-collection' });
+
+        tagSelectionToggle('1');
+        tagExclusionToggle('2');
+        clearTagSelected('1');
+        clearTagSelected('2');
+
+        expect(get(tagsSelected).has('1')).toBe(false);
+        expect(get(tagsExcluded).has('2')).toBe(false);
+    });
+
+    it('should maintain separate tag exclusions for different collections', () => {
+        const { tagsExcluded: excluded1, tagExclusionToggle: exclude1 } = useTags({
+            collection_id: 'exclude-collection1'
+        });
+        const { tagsExcluded: excluded2, tagExclusionToggle: exclude2 } = useTags({
+            collection_id: 'exclude-collection2'
+        });
+
+        exclude1('1');
+        exclude2('2');
+
+        expect(get(excluded1).has('1')).toBe(true);
+        expect(get(excluded1).has('2')).toBe(false);
+        expect(get(excluded2).has('2')).toBe(true);
+        expect(get(excluded2).has('1')).toBe(false);
+    });
+
+    it('should prune stale excluded tags after reloading tags', async () => {
+        const readTagsSpy = vi
+            .spyOn(lightly_studio_local, 'readTags')
+            .mockResolvedValueOnce({
+                data: mockTags,
+                error: undefined
+            })
+            .mockResolvedValueOnce({
+                data: [mockTags[0]],
+                error: undefined
+            });
+
+        const { tagsExcluded, tagExclusionToggle, loadTags, clearTagsSelected, isLoading } =
+            useTags({
+                collection_id: 'prune-exclude-collection'
+            });
+
+        clearTagsSelected();
+        await waitFor(() => expect(readTagsSpy).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(get(isLoading)).toBe(false));
+
+        tagExclusionToggle('1');
+        tagExclusionToggle('3');
+        expect(get(tagsExcluded).size).toBe(2);
+
+        loadTags();
+
+        await waitFor(() => {
+            expect(get(tagsExcluded).has('1')).toBe(true);
+            expect(get(tagsExcluded).has('3')).toBe(false);
+        });
+        expect(readTagsSpy).toHaveBeenCalledTimes(2);
+    });
+
     it('should prune stale selected tags after reloading tags', async () => {
         const readTagsSpy = vi
             .spyOn(lightly_studio_local, 'readTags')

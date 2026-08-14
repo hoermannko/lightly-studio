@@ -18,12 +18,14 @@ type SelectAllSnapshot = { filter: TagByFilterBody['filter']; size: number };
 const mocks = vi.hoisted(() => ({
     tags: [] as TagView[],
     tagsSelected: new Set<string>(),
+    tagsExcluded: new Set<string>(),
     selectedSampleIdsByCollection: {} as Record<string, Set<string>>,
     selectedSampleAnnotationCropIds: {} as Record<string, Set<string>>,
     selectAllSnapshotByCollection: {} as Record<string, SelectAllSnapshot | null>,
     selectAllAnnotationSnapshotByCollection: {} as Record<string, SelectAllSnapshot | null>,
     loadTags: vi.fn(),
     tagSelectionToggle: vi.fn(),
+    tagExclusionToggle: vi.fn(),
     clearTagSelected: vi.fn()
 }));
 
@@ -43,7 +45,9 @@ vi.mock('$lib/hooks/useTags/useTags.js', () => ({
     useTags: vi.fn(() => ({
         tags: readable(mocks.tags),
         tagsSelected: readable(mocks.tagsSelected),
+        tagsExcluded: readable(mocks.tagsExcluded),
         tagSelectionToggle: mocks.tagSelectionToggle,
+        tagExclusionToggle: mocks.tagExclusionToggle,
         loadTags: mocks.loadTags,
         clearTagSelected: mocks.clearTagSelected
     }))
@@ -84,6 +88,7 @@ describe('TagsMenu', () => {
         vi.clearAllMocks();
         mocks.tags = [sampleTag];
         mocks.tagsSelected = new Set<string>();
+        mocks.tagsExcluded = new Set<string>();
         mocks.selectedSampleIdsByCollection = {};
         mocks.selectedSampleAnnotationCropIds = {};
         mocks.selectAllSnapshotByCollection = {};
@@ -466,5 +471,34 @@ describe('TagsMenu', () => {
         await fireEvent.click(screen.getByTestId('tag-actions-trigger-tag-1'));
 
         expect(mocks.tagSelectionToggle).not.toHaveBeenCalled();
+    });
+
+    it('toggles tag exclusion when clicking the exclude button', async () => {
+        render(TagsMenu, {
+            props: {
+                collection_id: 'collection-1',
+                gridType: 'images'
+            }
+        });
+
+        await fireEvent.click(screen.getByTestId('tag-exclude-toggle-tag-1'));
+
+        expect(mocks.tagExclusionToggle).toHaveBeenCalledWith('tag-1');
+        expect(mocks.tagSelectionToggle).not.toHaveBeenCalled();
+    });
+
+    it('marks an excluded tag as pressed on its exclude button', () => {
+        mocks.tagsExcluded = new Set(['tag-1']);
+
+        render(TagsMenu, {
+            props: {
+                collection_id: 'collection-1',
+                gridType: 'images'
+            }
+        });
+
+        const excludeButton = screen.getByTestId('tag-exclude-toggle-tag-1');
+        expect(excludeButton).toHaveAttribute('aria-pressed', 'true');
+        expect(excludeButton).toHaveAccessibleName('Stop excluding tag Vehicle');
     });
 });

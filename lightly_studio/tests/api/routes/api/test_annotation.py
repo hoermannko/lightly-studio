@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -159,6 +159,109 @@ def test_delete_annotation(
     assert delete_response.json() == {"detail": "Annotation not found"}
 
 
+def test_delete_annotations_by_source_for_sample(
+    test_client: TestClient,
+    db_session: Session,
+) -> None:
+    dataset = create_collection(session=db_session)
+    label = create_annotation_label(session=db_session, root_collection_id=dataset.collection_id)
+    image = create_image(session=db_session, collection_id=dataset.collection_id)
+    annotations = [
+        create_annotation(
+            session=db_session,
+            collection_id=dataset.collection_id,
+            sample_id=image.sample_id,
+            annotation_label_id=label.annotation_label_id,
+        )
+        for _ in range(2)
+    ]
+    annotation_collection_id = annotations[0].annotation_collection_id
+    params = {
+        "annotation_collection_id": str(annotation_collection_id),
+        "parent_sample_id": str(image.sample_id),
+    }
+
+    delete_response = test_client.delete(
+        f"/api/collections/{dataset.collection_id}/annotations",
+        params=params,
+    )
+    assert delete_response.status_code == HTTP_STATUS_OK
+    assert delete_response.json() == {"deleted_count": 2}
+
+    # Deleting again is idempotent and reports zero deletions.
+    delete_response = test_client.delete(
+        f"/api/collections/{dataset.collection_id}/annotations",
+        params=params,
+    )
+    assert delete_response.status_code == HTTP_STATUS_OK
+    assert delete_response.json() == {"deleted_count": 0}
+
+
+def test_delete_annotations_by_source_for_sample__collection_not_found(
+    test_client: TestClient,
+    db_session: Session,
+) -> None:
+    dataset = create_collection(session=db_session)
+
+    delete_response = test_client.delete(
+        f"/api/collections/{dataset.collection_id}/annotations",
+        params={
+            "annotation_collection_id": str(uuid4()),
+            "parent_sample_id": str(uuid4()),
+        },
+    )
+    assert delete_response.status_code == HTTP_STATUS_NOT_FOUND
+    assert delete_response.json() == {"detail": "Annotation collection not found"}
+
+
+def test_delete_annotation_source(
+    test_client: TestClient,
+    db_session: Session,
+) -> None:
+    dataset = create_collection(session=db_session)
+    label = create_annotation_label(session=db_session, root_collection_id=dataset.collection_id)
+    image_1 = create_image(session=db_session, collection_id=dataset.collection_id)
+    image_2 = create_image(session=db_session, collection_id=dataset.collection_id)
+    annotations = [
+        create_annotation(
+            session=db_session,
+            collection_id=dataset.collection_id,
+            sample_id=sample_id,
+            annotation_label_id=label.annotation_label_id,
+        )
+        for sample_id in (image_1.sample_id, image_2.sample_id)
+    ]
+    annotation_collection_id = annotations[0].annotation_collection_id
+
+    delete_response = test_client.delete(
+        f"/api/collections/{dataset.collection_id}"
+        f"/annotation_collections/{annotation_collection_id}"
+    )
+    assert delete_response.status_code == HTTP_STATUS_OK
+    assert delete_response.json() == {"deleted_annotations_count": 2}
+
+    # The source itself is gone, so a repeated delete reports not found.
+    delete_response = test_client.delete(
+        f"/api/collections/{dataset.collection_id}"
+        f"/annotation_collections/{annotation_collection_id}"
+    )
+    assert delete_response.status_code == HTTP_STATUS_NOT_FOUND
+    assert delete_response.json() == {"detail": "Annotation collection not found"}
+
+
+def test_delete_annotation_source__collection_not_found(
+    test_client: TestClient,
+    db_session: Session,
+) -> None:
+    dataset = create_collection(session=db_session)
+
+    delete_response = test_client.delete(
+        f"/api/collections/{dataset.collection_id}/annotation_collections/{uuid4()}"
+    )
+    assert delete_response.status_code == HTTP_STATUS_NOT_FOUND
+    assert delete_response.json() == {"detail": "Annotation collection not found"}
+
+
 def test_read_annotations_with_payload(
     test_client: TestClient,
     db_session: Session,
@@ -222,6 +325,111 @@ def test_read_annotations_with_payload(
     )
 
     assert result["data"][0]["parent_sample_data"]["sample_id"] == str(image_2.sample_id)
+
+
+def test_read_annotations_with_payload__confidence_filters(
+    test_client: TestClient,
+    db_session: Session,
+) -> None:
+    """Per-label confidence constraints are honored by the payload endpoint."""
+    collection = create_collection(session=db_session)
+    collection_id = collection.collection_id
+
+    image = create_image(
+        session=db_session,
+        collection_id=collection_id,
+        file_path_abs="/path/to/sample1.png",
+    )
+    car_label = create_annotation_label(
+        session=db_session,
+        root_collection_id=collection_id,
+        label_name="car",
+    )
+    create_annotation(
+        session=db_session,
+        sample_id=image.sample_id,
+        annotation_label_id=car_label.annotation_label_id,
+        collection_id=collection_id,
+        annotation_data={"confidence": 0.3},
+    )
+    high_annotation = create_annotation(
+        session=db_session,
+        sample_id=image.sample_id,
+        annotation_label_id=car_label.annotation_label_id,
+        collection_id=collection_id,
+        annotation_data={"confidence": 0.9},
+    )
+
+    response = test_client.post(
+        f"/api/collections/{high_annotation.sample.collection_id}/annotations/payload",
+        json={
+            "pagination": {"cursor": 0, "limit": 100},
+            "annotation_label_ids": [str(car_label.annotation_label_id)],
+            "confidence_filters": [
+                {
+                    "annotation_label_id": str(car_label.annotation_label_id),
+                    "min_confidence": 0.5,
+                    "include_unscored": False,
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == HTTP_STATUS_OK
+    result = response.json()
+
+    assert result["total_count"] == 1
+    assert len(result["data"]) == 1
+    assert result["data"][0]["annotation"]["sample_id"] == str(high_annotation.sample_id)
+
+
+def test_read_annotations_with_payload__size_filter(
+    test_client: TestClient,
+    db_session: Session,
+) -> None:
+    """The global box size constraint is honored by the payload endpoint."""
+    collection = create_collection(session=db_session)
+    collection_id = collection.collection_id
+
+    image = create_image(
+        session=db_session,
+        collection_id=collection_id,
+        file_path_abs="/path/to/sample1.png",
+    )
+    car_label = create_annotation_label(
+        session=db_session,
+        root_collection_id=collection_id,
+        label_name="car",
+    )
+    create_annotation(
+        session=db_session,
+        sample_id=image.sample_id,
+        annotation_label_id=car_label.annotation_label_id,
+        collection_id=collection_id,
+        annotation_data={"width": 10, "height": 10},
+    )
+    big_annotation = create_annotation(
+        session=db_session,
+        sample_id=image.sample_id,
+        annotation_label_id=car_label.annotation_label_id,
+        collection_id=collection_id,
+        annotation_data={"width": 100, "height": 100},
+    )
+
+    response = test_client.post(
+        f"/api/collections/{big_annotation.sample.collection_id}/annotations/payload",
+        json={
+            "pagination": {"cursor": 0, "limit": 100},
+            "size_filter": {"min_size": 50},
+        },
+    )
+
+    assert response.status_code == HTTP_STATUS_OK
+    result = response.json()
+
+    assert result["total_count"] == 1
+    assert len(result["data"]) == 1
+    assert result["data"][0]["annotation"]["sample_id"] == str(big_annotation.sample_id)
 
 
 def test_get_annotation_with_payload(

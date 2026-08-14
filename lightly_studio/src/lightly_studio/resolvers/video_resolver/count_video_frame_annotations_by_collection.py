@@ -37,6 +37,14 @@ def count_video_frame_annotations_by_video_collection(
 
     if filters is not None:
         filtered_query = filters.apply(filtered_query)
+        # The video filter restricts which *videos* qualify, but the counted
+        # rows are annotations. Per-label confidence constraints must therefore
+        # also be applied directly to the counted annotations; the predicate is
+        # label-neutral, so counts of unconstrained labels are unaffected.
+        if filters.frame_annotation_filter is not None:
+            confidence_predicate = filters.frame_annotation_filter.confidence_predicate()
+            if confidence_predicate is not None:
+                filtered_query = filtered_query.where(confidence_predicate)
 
     filtered_subquery = filtered_query.group_by(
         col(AnnotationBaseTable.annotation_label_id)

@@ -15,6 +15,7 @@
     import TagAssignInput from './TagAssignInput.svelte';
     import TagRenameInput from './TagRenameInput.svelte';
     import TagActionMenu from './TagActionMenu.svelte';
+    import { Ban } from '@lucide/svelte';
     import { toast } from 'svelte-sonner';
     import { get } from 'svelte/store';
 
@@ -23,9 +24,15 @@
 
     const tagKind = $derived(gridType === 'annotations' ? 'annotation' : 'sample');
 
-    const { tags, tagsSelected, tagSelectionToggle, loadTags, clearTagSelected } = $derived(
-        useTags({ collection_id, kind: [tagKind] })
-    );
+    const {
+        tags,
+        tagsSelected,
+        tagsExcluded,
+        tagSelectionToggle,
+        tagExclusionToggle,
+        loadTags,
+        clearTagSelected
+    } = $derived(useTags({ collection_id, kind: [tagKind] }));
 
     const {
         getSelectedSampleIds,
@@ -191,15 +198,40 @@
                                 onCancel={cancelRename}
                             />
                         {:else}
-                            <Checkbox
-                                name={tag.tag_id}
-                                isChecked={$tagsSelected.has(tag.tag_id)}
-                                label={tag.name}
-                                onCheckedChange={() => tagSelectionToggle(tag.tag_id)}
-                            />
+                            <div
+                                class={$tagsExcluded.has(tag.tag_id)
+                                    ? 'line-through opacity-60'
+                                    : ''}
+                            >
+                                <Checkbox
+                                    name={tag.tag_id}
+                                    isChecked={$tagsSelected.has(tag.tag_id)}
+                                    label={tag.name}
+                                    onCheckedChange={() => tagSelectionToggle(tag.tag_id)}
+                                />
+                            </div>
                         {/if}
                     </div>
                     {#if editingTagId !== tag.tag_id}
+                        <button
+                            type="button"
+                            class={`inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-accent-foreground ${
+                                $tagsExcluded.has(tag.tag_id)
+                                    ? 'text-destructive'
+                                    : 'text-muted-foreground'
+                            }`}
+                            aria-label={$tagsExcluded.has(tag.tag_id)
+                                ? `Stop excluding tag ${tag.name}`
+                                : `Exclude tag ${tag.name}`}
+                            aria-pressed={$tagsExcluded.has(tag.tag_id)}
+                            title={$tagsExcluded.has(tag.tag_id)
+                                ? 'Stop excluding this tag'
+                                : 'Exclude samples with this tag'}
+                            data-testid={`tag-exclude-toggle-${tag.tag_id}`}
+                            onclick={() => tagExclusionToggle(tag.tag_id)}
+                        >
+                            <Ban class="size-4" />
+                        </button>
                         <TagActionMenu
                             {tag}
                             open={openActionsTagId === tag.tag_id}

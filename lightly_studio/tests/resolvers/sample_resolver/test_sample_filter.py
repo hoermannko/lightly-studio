@@ -27,7 +27,10 @@ from lightly_studio.resolvers import (
     evaluation_annotation_metric_resolver,
     tag_resolver,
 )
-from lightly_studio.resolvers.annotations.annotations_filter import AnnotationsFilter
+from lightly_studio.resolvers.annotations.annotations_filter import (
+    AnnotationConfidenceFilter,
+    AnnotationsFilter,
+)
 from lightly_studio.resolvers.metadata_resolver.metadata_filter import Metadata
 from lightly_studio.resolvers.sample_resolver.sample_filter import SampleFilter
 from tests.helpers_resolvers import (
@@ -146,6 +149,56 @@ class TestSampleFilter:
         assert len(result) == 1
         assert result[0].sample_id == samples[1].sample_id
 
+    def test_apply__annotations_filter__confidence(self, db_session: Session) -> None:
+        """A per-label confidence range restricts the matching parent samples."""
+        collection = create_collection(session=db_session)
+        collection_id = collection.collection_id
+        samples = create_images(
+            db_session=db_session,
+            collection_id=collection.collection_id,
+            images=[
+                ImageStub(path="sample_0.png"),
+                ImageStub(path="sample_1.png"),
+            ],
+        )
+        cat_label = create_annotation_label(
+            session=db_session, root_collection_id=collection_id, label_name="cat"
+        )
+        create_annotation(
+            session=db_session,
+            collection_id=collection_id,
+            sample_id=samples[0].sample_id,
+            annotation_label_id=cat_label.annotation_label_id,
+            annotation_data={"confidence": 0.3},
+        )
+        create_annotation(
+            session=db_session,
+            collection_id=collection_id,
+            sample_id=samples[1].sample_id,
+            annotation_label_id=cat_label.annotation_label_id,
+            annotation_data={"confidence": 0.9},
+        )
+
+        sample_filter = SampleFilter(
+            annotations_filter=AnnotationsFilter(
+                annotation_label_ids=[cat_label.annotation_label_id],
+                confidence_filters=[
+                    AnnotationConfidenceFilter(
+                        annotation_label_id=cat_label.annotation_label_id,
+                        min_confidence=0.5,
+                        include_unscored=False,
+                    )
+                ],
+            )
+        )
+
+        filtered_query = sample_filter.apply(query=select(SampleTable))
+        result = db_session.exec(filtered_query).all()
+
+        # Only the sample whose annotation is inside the range remains.
+        assert len(result) == 1
+        assert result[0].sample_id == samples[1].sample_id
+
     def test_query__annotation_filter_distinct_samples_only(self, db_session: Session) -> None:
         """Test SampleFilter with annotation label filters.
 
@@ -251,6 +304,61 @@ class TestSampleFilter:
         result = db_session.exec(filtered_query).all()
 
         # Should only return samples[0]
+        assert len(result) == 1
+        assert result[0].sample_id == samples[0].sample_id
+
+    def test_query__not_tag_filter(self, db_session: Session) -> None:
+        """Samples carrying an excluded tag are filtered out, untagged samples stay."""
+        collection = create_collection(session=db_session)
+        collection_id = collection.collection_id
+        samples = create_images(
+            db_session=db_session,
+            collection_id=collection.collection_id,
+            images=[
+                ImageStub(path="sample_0.png"),
+                ImageStub(path="sample_1.png"),
+                ImageStub(path="sample_2.png"),
+            ],
+        )
+
+        tag1 = create_tag(
+            session=db_session, collection_id=collection_id, tag_name="tag1", kind="sample"
+        )
+        tag2 = create_tag(
+            session=db_session, collection_id=collection_id, tag_name="tag2", kind="sample"
+        )
+
+        tag_resolver.add_sample_ids_to_tag_id(
+            session=db_session,
+            tag_id=tag1.tag_id,
+            sample_ids=[samples[0].sample_id],
+        )
+        tag_resolver.add_sample_ids_to_tag_id(
+            session=db_session,
+            tag_id=tag2.tag_id,
+            sample_ids=[samples[1].sample_id],
+        )
+
+        # Excluding tag1 keeps the tag2-tagged and the untagged sample.
+        sample_filter = SampleFilter(not_tag_ids=[tag1.tag_id])
+        filtered_query = sample_filter.apply(query=select(SampleTable))
+        result = db_session.exec(filtered_query).all()
+        assert {sample.sample_id for sample in result} == {
+            samples[1].sample_id,
+            samples[2].sample_id,
+        }
+
+        # Excluding both tags leaves only the untagged sample.
+        sample_filter = SampleFilter(not_tag_ids=[tag1.tag_id, tag2.tag_id])
+        filtered_query = sample_filter.apply(query=select(SampleTable))
+        result = db_session.exec(filtered_query).all()
+        assert len(result) == 1
+        assert result[0].sample_id == samples[2].sample_id
+
+        # Include and exclude combine: tagged with tag1 or tag2, but not tag2.
+        sample_filter = SampleFilter(tag_ids=[tag1.tag_id, tag2.tag_id], not_tag_ids=[tag2.tag_id])
+        filtered_query = sample_filter.apply(query=select(SampleTable))
+        result = db_session.exec(filtered_query).all()
         assert len(result) == 1
         assert result[0].sample_id == samples[0].sample_id
 

@@ -25,9 +25,9 @@
     const { metadataValues } = $derived(useMetadataFilters(collectionId));
     const { videoFramesBoundsValues } = $derived(useVideoFramesBounds(collectionId));
 
-    const { selectedAnnotationFilterIdsArray: selectedAnnotationFilterIds } =
+    const { selectedAnnotationFilterIdsArray: selectedAnnotationFilterIds, confidenceFilters } =
         useSelectedAnnotationsFilter();
-    const { tagsSelected } = $derived(
+    const { tagsSelected, tagsExcluded } = $derived(
         useTags({
             collection_id: collectionId,
             kind: ['sample']
@@ -40,7 +40,9 @@
             annotation_label_ids: $selectedAnnotationFilterIds?.length
                 ? $selectedAnnotationFilterIds
                 : undefined,
+            confidence_filters: $confidenceFilters,
             tag_ids: $tagsSelected.size > 0 ? Array.from($tagsSelected) : undefined,
+            not_tag_ids: $tagsExcluded.size > 0 ? Array.from($tagsExcluded) : undefined,
             metadata_values: $metadataValues
         },
         frame_bounds: $videoFramesBoundsValues

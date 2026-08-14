@@ -1,8 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { get, writable } from 'svelte/store';
 import type { AnnotationLabel } from '$lib/services/types';
+import type {
+    AnnotationConfidenceFilterValue,
+    AnnotationSizeFilterValue
+} from '../useGlobalStorage';
 
 const selectedAnnotationFilterIds = writable<Set<string>>(new Set());
+const annotationConfidenceFilters = writable<Record<string, AnnotationConfidenceFilterValue>>({});
+const annotationSizeFilter = writable<AnnotationSizeFilterValue>({ min: null, max: null });
+const setAnnotationSizeFilter = vi.fn((value: AnnotationSizeFilterValue) => {
+    annotationSizeFilter.set(value);
+});
 const setSelectedAnnotationFilterIds = vi.fn((id: string) => {
     selectedAnnotationFilterIds.update((state) => {
         if (state.has(id)) {
@@ -19,14 +28,27 @@ const clearSelectedAnnotationFilterIds = vi.fn(() => {
         return state;
     });
 });
+const setAnnotationConfidenceFilter = vi.fn(
+    (id: string, value: AnnotationConfidenceFilterValue) => {
+        annotationConfidenceFilters.update((state) => ({ ...state, [id]: value }));
+    }
+);
 
-vi.mock('../useGlobalStorage', () => ({
-    useGlobalStorage: () => ({
-        selectedAnnotationFilterIds,
-        setSelectedAnnotationFilterIds,
-        clearSelectedAnnotationFilterIds
-    })
-}));
+vi.mock('../useGlobalStorage', async (importOriginal) => {
+    const original = await importOriginal<typeof import('../useGlobalStorage')>();
+    return {
+        ...original,
+        useGlobalStorage: () => ({
+            selectedAnnotationFilterIds,
+            annotationConfidenceFilters,
+            setSelectedAnnotationFilterIds,
+            setAnnotationConfidenceFilter,
+            clearSelectedAnnotationFilterIds,
+            annotationSizeFilter,
+            setAnnotationSizeFilter
+        })
+    };
+});
 
 const mockTagsSelected = writable<Set<string>>(new Set());
 vi.mock('../useTags/useTags', () => ({
@@ -35,7 +57,11 @@ vi.mock('../useTags/useTags', () => ({
     })
 }));
 
-import { useSelectedAnnotationsFilter, useAnnotationsFilter } from './useAnnotationsFilter';
+import {
+    annotationMatchesSizeFilter,
+    useSelectedAnnotationsFilter,
+    useAnnotationsFilter
+} from './useAnnotationsFilter';
 
 describe('useSelectedAnnotationsFilter', () => {
     beforeEach(() => {
@@ -103,6 +129,48 @@ describe('useSelectedAnnotationsFilter', () => {
         expect(filter?.annotation_label_ids).toBeUndefined();
 
         mockTagsSelected.set(new Set());
+    });
+
+    it('includes confidence_filters for selected labels with a confidence entry', () => {
+        selectedAnnotationFilterIds.set(new Set(['label-1', 'label-2']));
+        annotationConfidenceFilters.set({
+            'label-1': { min: 0.4, max: 0.8, includeUnscored: false }
+        });
+
+        const { annotationFilter, confidenceFilters } = useSelectedAnnotationsFilter();
+
+        expect(get(confidenceFilters)).toEqual([
+            {
+                annotation_label_id: 'label-1',
+                min_confidence: 0.4,
+                max_confidence: 0.8,
+                include_unscored: false
+            }
+        ]);
+        expect(get(annotationFilter)?.confidence_filters).toEqual([
+            {
+                annotation_label_id: 'label-1',
+                min_confidence: 0.4,
+                max_confidence: 0.8,
+                include_unscored: false
+            }
+        ]);
+
+        annotationConfidenceFilters.set({});
+    });
+
+    it('ignores confidence entries of unselected labels', () => {
+        selectedAnnotationFilterIds.set(new Set(['label-1']));
+        annotationConfidenceFilters.set({
+            'label-2': { min: 0.4, max: 0.8, includeUnscored: true }
+        });
+
+        const { annotationFilter, confidenceFilters } = useSelectedAnnotationsFilter();
+
+        expect(get(confidenceFilters)).toBeUndefined();
+        expect(get(annotationFilter)?.confidence_filters).toBeUndefined();
+
+        annotationConfidenceFilters.set({});
     });
 });
 
@@ -205,5 +273,79 @@ describe('useAnnotationsFilter', () => {
         });
 
         expect(get(selectedAnnotationFilterNames)).toEqual(['dog']);
+    });
+});
+
+describe('annotation size filter', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        selectedAnnotationFilterIds.set(new Set());
+        annotationSizeFilter.set({ min: null, max: null });
+        mockTagsSelected.set(new Set());
+    });
+
+    it('produces a filter from the size bounds alone', () => {
+        const { annotationFilter } = useSelectedAnnotationsFilter();
+        annotationSizeFilter.set({ min: 10, max: 100 });
+
+        expect(get(annotationFilter)).toEqual({
+            filter_type: 'annotations',
+            size_filter: { min_size: 10, max_size: 100 }
+        });
+    });
+
+    it('combines size bounds with selected labels', () => {
+        const { annotationFilter } = useSelectedAnnotationsFilter();
+        selectedAnnotationFilterIds.set(new Set(['label-1']));
+        annotationSizeFilter.set({ min: null, max: 64 });
+
+        expect(get(annotationFilter)).toEqual({
+            filter_type: 'annotations',
+            annotation_label_ids: ['label-1'],
+            size_filter: { min_size: null, max_size: 64 }
+        });
+    });
+
+    it('omits the size filter when both bounds are unset', () => {
+        const { annotationFilter } = useSelectedAnnotationsFilter();
+        annotationSizeFilter.set({ min: null, max: null });
+
+        expect(get(annotationFilter)).toBeUndefined();
+    });
+});
+
+describe('annotationMatchesSizeFilter', () => {
+    const detection = (width: number, height: number) => ({
+        annotation_type: 'object_detection',
+        object_detection_details: { width, height }
+    });
+
+    it('passes everything when no bound is set', () => {
+        expect(annotationMatchesSizeFilter(detection(1, 1), { min: null, max: null })).toBe(true);
+    });
+
+    it('compares sqrt of the box area against the bounds', () => {
+        // sqrt(20*80) = 40
+        expect(annotationMatchesSizeFilter(detection(20, 80), { min: 40, max: 40 })).toBe(true);
+        expect(annotationMatchesSizeFilter(detection(20, 80), { min: 41, max: null })).toBe(false);
+        expect(annotationMatchesSizeFilter(detection(20, 80), { min: null, max: 39 })).toBe(false);
+    });
+
+    it('uses the segmentation bbox for masks', () => {
+        const mask = {
+            annotation_type: 'segmentation_mask',
+            segmentation_details: { width: 10, height: 10 }
+        };
+        expect(annotationMatchesSizeFilter(mask, { min: 11, max: null })).toBe(false);
+        expect(annotationMatchesSizeFilter(mask, { min: 10, max: 10 })).toBe(true);
+    });
+
+    it('never constrains annotations without a box', () => {
+        expect(
+            annotationMatchesSizeFilter({ annotation_type: 'classification' }, { min: 5, max: 10 })
+        ).toBe(true);
+        expect(
+            annotationMatchesSizeFilter({ annotation_type: 'object_detection' }, { min: 5, max: 10 })
+        ).toBe(true);
     });
 });

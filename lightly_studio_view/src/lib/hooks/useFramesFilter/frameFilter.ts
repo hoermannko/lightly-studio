@@ -1,5 +1,6 @@
 import { createMetadataFilters } from '../useMetadataFilters/useMetadataFilters';
 import type {
+    AnnotationConfidenceFilter,
     AnnotationsFilter,
     SampleFilter,
     VideoFrameFilter,
@@ -11,7 +12,9 @@ export type VideoFrameFilterParams = {
     collection_id: string;
     filters?: {
         tag_ids?: string[];
+        not_tag_ids?: string[];
         annotation_label_ids?: string[];
+        confidence_filters?: AnnotationConfidenceFilter[];
         sample_ids?: string[];
         metadata_values?: MetadataValues;
     };
@@ -49,15 +52,22 @@ export const getFrameFilter = (params: VideoFrameFilterParams | null): VideoFram
 
     const annotationLabelIds = params.filters?.annotation_label_ids;
     if (annotationLabelIds && annotationLabelIds.length > 0) {
+        const confidenceFilters = params.filters?.confidence_filters;
         sampleFilter.annotations_filter = {
             filter_type: 'annotations',
-            annotation_label_ids: annotationLabelIds
+            annotation_label_ids: annotationLabelIds,
+            ...(confidenceFilters?.length && { confidence_filters: confidenceFilters })
         } satisfies AnnotationsFilter;
     }
 
     const tagIds = params.filters?.tag_ids;
     if (tagIds && tagIds.length > 0) {
         sampleFilter.tag_ids = tagIds;
+    }
+
+    const notTagIds = params.filters?.not_tag_ids;
+    if (notTagIds && notTagIds.length > 0) {
+        sampleFilter.not_tag_ids = notTagIds;
     }
 
     if (params.filters?.metadata_values) {

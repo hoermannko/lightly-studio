@@ -33,6 +33,8 @@ from lightly_studio.resolvers.annotation_resolver.get_all import (
 )
 from lightly_studio.resolvers.annotation_resolver.update_bounding_box import BoundingBoxCoordinates
 from lightly_studio.resolvers.annotations.annotations_filter import (
+    AnnotationConfidenceFilter,
+    AnnotationSizeFilter,
     AnnotationsFilter,
 )
 from lightly_studio.services import annotations_service
@@ -85,7 +87,10 @@ class ReadAnnotationsWithPayloadRequest(BaseModel):
     pagination: PaginatedWithCursor
     annotation_label_ids: list[UUID] | None = None
     tag_ids: list[UUID] | None = None
+    not_tag_ids: list[UUID] | None = None
     sample_ids: list[UUID] | None = None
+    confidence_filters: list[AnnotationConfidenceFilter] | None = None
+    size_filter: AnnotationSizeFilter | None = None
     text_embedding: list[float] | None = None
 
 
@@ -93,7 +98,7 @@ class ReadAnnotationsWithPayloadRequest(BaseModel):
     "/annotations",
     response_model=AnnotationViewsWithCount,
 )
-def read_annotations(
+def read_annotations(  # noqa: PLR0913
     collection_id: Annotated[
         UUID, Path(title="collection Id", description="The ID of the collection")
     ],
@@ -101,6 +106,7 @@ def read_annotations(
     pagination: Annotated[PaginatedWithCursor, Depends()],
     annotation_label_ids: Annotated[list[UUID] | None, Query()] = None,
     tag_ids: Annotated[list[UUID] | None, Query()] = None,
+    not_tag_ids: Annotated[list[UUID] | None, Query()] = None,
 ) -> GetAllAnnotationsResult:
     """Retrieve a list of annotations from the database."""
     return annotation_resolver.get_all(
@@ -113,6 +119,7 @@ def read_annotations(
             collection_ids=[collection_id],
             annotation_label_ids=annotation_label_ids,
             tag_ids=tag_ids,
+            not_tag_ids=not_tag_ids,
         ),
     )
 
@@ -158,7 +165,10 @@ def read_annotations_with_payload(
             collection_ids=[collection_id],
             annotation_label_ids=body.annotation_label_ids,
             tag_ids=body.tag_ids,
+            not_tag_ids=body.not_tag_ids,
             sample_ids=body.sample_ids,
+            confidence_filters=body.confidence_filters,
+            size_filter=body.size_filter,
         ),
         collection_id=collection_id,
         text_embedding=body.text_embedding,
@@ -280,6 +290,83 @@ def delete_annotation(
             status_code=HTTP_STATUS_NOT_FOUND,
             detail="Annotation not found",
         ) from e
+
+
+class DeleteAnnotationsBySourceResponse(BaseModel):
+    """Response for bulk-deleting one source's annotations on a single sample."""
+
+    deleted_count: int
+
+
+@annotations_router.delete("/annotations", response_model=DeleteAnnotationsBySourceResponse)
+def delete_annotations_by_source_for_sample(
+    session: SessionDep,
+    # We need collection_id because otherwise the path would not match
+    collection_id: Annotated[  # noqa: ARG001
+        UUID,
+        Path(title="collection Id", description="The ID of the collection"),
+    ],
+    annotation_collection_id: Annotated[
+        UUID,
+        Query(description="The annotation source whose annotations to delete"),
+    ],
+    parent_sample_id: Annotated[
+        UUID,
+        Query(description="The sample whose annotations to delete"),
+    ],
+) -> DeleteAnnotationsBySourceResponse:
+    """Delete all annotations of one annotation source for a single sample."""
+    try:
+        deleted_count = annotations_service.delete_annotations_by_source_for_sample(
+            session=session,
+            annotation_collection_id=annotation_collection_id,
+            parent_sample_id=parent_sample_id,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=HTTP_STATUS_NOT_FOUND,
+            detail="Annotation collection not found",
+        ) from e
+    return DeleteAnnotationsBySourceResponse(deleted_count=deleted_count)
+
+
+class DeleteAnnotationSourceResponse(BaseModel):
+    """Response for deleting an annotation source with all its annotations."""
+
+    deleted_annotations_count: int
+
+
+@annotations_router.delete(
+    "/annotation_collections/{annotation_collection_id}",
+    response_model=DeleteAnnotationSourceResponse,
+)
+def delete_annotation_source(
+    session: SessionDep,
+    # We need collection_id because otherwise the path would not match
+    collection_id: Annotated[  # noqa: ARG001
+        UUID,
+        Path(title="collection Id", description="The ID of the collection"),
+    ],
+    annotation_collection_id: Annotated[
+        UUID,
+        Path(
+            title="Annotation collection ID",
+            description="The annotation source to delete with all its annotations",
+        ),
+    ],
+) -> DeleteAnnotationSourceResponse:
+    """Delete an annotation source and all its annotations on every sample."""
+    try:
+        deleted_count = annotations_service.delete_annotations_by_source(
+            session=session,
+            annotation_collection_id=annotation_collection_id,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=HTTP_STATUS_NOT_FOUND,
+            detail="Annotation collection not found",
+        ) from e
+    return DeleteAnnotationSourceResponse(deleted_annotations_count=deleted_count)
 
 
 @annotations_router.get("/annotations/payload/{sample_id}")

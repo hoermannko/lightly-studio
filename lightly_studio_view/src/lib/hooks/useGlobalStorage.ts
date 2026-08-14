@@ -36,6 +36,42 @@ const invalidateSelectAllAnnotationSnapshot = (collectionId: string) => {
     selectAllAnnotationSnapshotByCollection.update((state) => ({ ...state, [collectionId]: null }));
 };
 const selectedAnnotationFilterIds = writable<Set<string>>(new Set());
+
+/** Per-label confidence filter, keyed by annotation label id. */
+export type AnnotationConfidenceFilterValue = {
+    min: number;
+    max: number;
+    includeUnscored: boolean;
+};
+
+export const DEFAULT_CONFIDENCE_FILTER: AnnotationConfidenceFilterValue = {
+    min: 0,
+    max: 1,
+    includeUnscored: true
+};
+
+const isDefaultConfidenceFilter = (value: AnnotationConfidenceFilterValue) =>
+    value.min <= DEFAULT_CONFIDENCE_FILTER.min &&
+    value.max >= DEFAULT_CONFIDENCE_FILTER.max &&
+    value.includeUnscored;
+
+// In-memory on purpose: the confidence filter is subordinate to the (also
+// in-memory) class checkbox selection and must share its lifecycle.
+const annotationConfidenceFilters = writable<Record<string, AnnotationConfidenceFilterValue>>({});
+
+/** Global box-size filter (sqrt of area, px) for detections and masks. */
+export type AnnotationSizeFilterValue = {
+    min: number | null;
+    max: number | null;
+};
+
+export const DEFAULT_SIZE_FILTER: AnnotationSizeFilterValue = {
+    min: null,
+    max: null
+};
+
+// In-memory like the confidence filter; applies to all classes at once.
+const annotationSizeFilter = writable<AnnotationSizeFilterValue>(DEFAULT_SIZE_FILTER);
 const filteredAnnotationCount = writable<number>(0);
 const filteredSampleCount = writable<number>(0);
 const filteredFramesCount = writable<number>(0);
@@ -338,6 +374,14 @@ export const useGlobalStorage = () => {
             selectedAnnotationFilterIds.update((state) => {
                 if (state.has(annotationFilterId)) {
                     state.delete(annotationFilterId);
+                    // A confidence filter is only meaningful for a checked
+                    // class; discard it so re-checking starts at the default.
+                    annotationConfidenceFilters.update((filters) => {
+                        if (!(annotationFilterId in filters)) return filters;
+                        const next = { ...filters };
+                        delete next[annotationFilterId];
+                        return next;
+                    });
                 } else {
                     state.add(annotationFilterId);
                 }
@@ -349,6 +393,28 @@ export const useGlobalStorage = () => {
                 state.clear();
                 return state;
             });
+            annotationConfidenceFilters.set({});
+        },
+
+        annotationConfidenceFilters,
+        setAnnotationConfidenceFilter: (
+            annotationLabelId: string,
+            value: AnnotationConfidenceFilterValue
+        ) => {
+            annotationConfidenceFilters.update((filters) => {
+                if (isDefaultConfidenceFilter(value)) {
+                    if (!(annotationLabelId in filters)) return filters;
+                    const next = { ...filters };
+                    delete next[annotationLabelId];
+                    return next;
+                }
+                return { ...filters, [annotationLabelId]: value };
+            });
+        },
+
+        annotationSizeFilter,
+        setAnnotationSizeFilter: (value: AnnotationSizeFilterValue) => {
+            annotationSizeFilter.set(value);
         },
 
         setfilteredAnnotationCount: (count: number) => {

@@ -94,6 +94,20 @@ def _get_current_counts(
 
     if image_filter is not None:
         filtered_query = image_filter.apply(filtered_query)
+        # The image filter restricts which *samples* qualify (via a subquery on
+        # parent sample ids), but the counted rows are annotations. Per-label
+        # confidence constraints must therefore also be applied directly to the
+        # counted annotations; the predicate is label-neutral, so counts of
+        # unconstrained labels are unaffected.
+        annotations_filter = (
+            image_filter.sample_filter.annotations_filter
+            if image_filter.sample_filter is not None
+            else None
+        )
+        if annotations_filter is not None:
+            confidence_predicate = annotations_filter.confidence_predicate()
+            if confidence_predicate is not None:
+                filtered_query = filtered_query.where(confidence_predicate)
 
     # Group by label name and sort
     filtered_query = filtered_query.group_by(AnnotationLabelTable.annotation_label_name).order_by(

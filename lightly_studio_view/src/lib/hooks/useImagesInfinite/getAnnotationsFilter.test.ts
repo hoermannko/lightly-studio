@@ -33,4 +33,30 @@ describe('getAnnotationsFilter', () => {
         const result = getAnnotationsFilter({});
         expect(result).toBeUndefined();
     });
+
+    it('passes confidence_filters through alongside annotation_label_ids', () => {
+        const confidenceFilter = {
+            annotation_label_id: 'a',
+            min_confidence: 0.5,
+            max_confidence: 1,
+            include_unscored: false
+        };
+        const result = getAnnotationsFilter({
+            annotation_label_ids: ['a'],
+            confidence_filters: [confidenceFilter]
+        });
+        expect(result).toEqual({
+            annotation_label_ids: ['a'],
+            confidence_filters: [confidenceFilter],
+            filter_type: 'annotations'
+        });
+    });
+
+    it('omits confidence_filters when the list is empty', () => {
+        const result = getAnnotationsFilter({
+            annotation_label_ids: ['a'],
+            confidence_filters: []
+        });
+        expect(result).toEqual({ annotation_label_ids: ['a'], filter_type: 'annotations' });
+    });
 });

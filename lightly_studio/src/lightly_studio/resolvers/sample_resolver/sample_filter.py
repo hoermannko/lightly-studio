@@ -28,6 +28,7 @@ class SampleFilter(BaseModel):
     """Encapsulates filter parameters for querying samples."""
 
     tag_ids: Optional[list[UUID]] = None
+    not_tag_ids: Optional[list[UUID]] = None
     metadata_filters: Optional[list[MetadataFilter]] = None
     sample_ids: Optional[list[UUID]] = None
     has_captions: Optional[bool] = None
@@ -48,6 +49,7 @@ class SampleFilter(BaseModel):
         query = self._apply_sample_ids_filter(query)
         query = self._apply_annotation_filters(query)
         query = self._apply_tag_filters(query)
+        query = self._apply_not_tag_filters(query)
         query = self._apply_confusion_cell_filter(query)
         query = self._apply_metadata_filters(query)
         query = self._apply_captions_filter(query)
@@ -79,6 +81,19 @@ class SampleFilter(BaseModel):
             .distinct()
         )
         return query.where(col(SampleTable.sample_id).in_(sample_ids_subquery))
+
+    def _apply_not_tag_filters(self, query: QueryType) -> QueryType:
+        """Exclude samples that carry any of the given tags."""
+        if not self.not_tag_ids:
+            return query
+
+        sample_ids_subquery = (
+            select(SampleTable.sample_id)
+            .join(SampleTable.tags)
+            .where(db_array.in_array(column=col(TagTable.tag_id), values=self.not_tag_ids))
+            .distinct()
+        )
+        return query.where(col(SampleTable.sample_id).not_in(sample_ids_subquery))
 
     def _apply_confusion_cell_filter(self, query: QueryType) -> QueryType:
         if self.confusion_cell is None:

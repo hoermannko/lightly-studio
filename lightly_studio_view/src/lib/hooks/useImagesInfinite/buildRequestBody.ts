@@ -40,6 +40,7 @@ const withNormalFilters = (
             ...(base.filters?.sample_filter ?? {}),
             annotations_filter: getAnnotationsFilter(filters),
             tag_ids: filters.tag_ids?.length ? filters.tag_ids : undefined,
+            not_tag_ids: filters.not_tag_ids?.length ? filters.not_tag_ids : undefined,
             sample_ids: filters.sample_ids?.length ? filters.sample_ids : undefined,
             confusion_cell: filters.confusion_cell ?? undefined
         },

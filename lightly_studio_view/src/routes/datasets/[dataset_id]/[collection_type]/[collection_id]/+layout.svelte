@@ -4,6 +4,7 @@
     import {
         CombinedMetadataDimensionsFilters,
         DatasetGridHeader,
+        FilterCountBadge,
         Footer,
         LabelsMenu,
         SelectionPill,
@@ -14,10 +15,15 @@
     import Separator from '$lib/components/ui/separator/separator.svelte';
     import { GripVertical, SlidersHorizontal } from '@lucide/svelte';
     import { onDestroy, onMount } from 'svelte';
-    import { toStore } from 'svelte/store';
+    import { derived, get, toStore } from 'svelte/store';
     import { Header } from '$lib/components';
     import MenuDialogHost from '$lib/components/Header/MenuDialogHost.svelte';
 
+    import { toast } from 'svelte-sonner';
+    import { useDeleteAnnotationLabel } from '$lib/hooks/useDeleteAnnotationLabel/useDeleteAnnotationLabel';
+    import { useUpdateAnnotationLabel } from '$lib/hooks/useUpdateAnnotationLabel/useUpdateAnnotationLabel';
+    import { useAnnotationClassVisibility } from '$lib/hooks';
+    import AnnotationSizeFilterItem from '$lib/components/AnnotationSizeFilterItem/AnnotationSizeFilterItem.svelte';
     import { useHasEmbeddings } from '$lib/hooks/useHasEmbeddings/useHasEmbeddings';
     import { useHideAnnotations } from '$lib/hooks/useHideAnnotations';
     import { useAnnotationLabels } from '$lib/hooks/useAnnotationLabels/useAnnotationLabels';
@@ -282,11 +288,109 @@
     const {
         annotationFilter: annotationFilterStore,
         annotationFilterRows,
+        annotationFilterLabels,
+        selectedAnnotationFilterIds,
         toggleAnnotationFilterSelection,
+        toggleSelectedAnnotationFilterId,
+        confidenceFilterValuesByName,
+        setConfidenceFilterForLabelName,
+        annotationSizeFilter,
+        setAnnotationSizeFilter,
         setAnnotationCounts
     } = useAnnotationsFilter({
         annotationLabels: annotationLabelsStore
     });
+
+    const { deleteAnnotationLabel } = useDeleteAnnotationLabel();
+    const { updateAnnotationLabel } = useUpdateAnnotationLabel();
+    const { hiddenClassNamesStore } = useAnnotationClassVisibility();
+    const {
+        lastAnnotationLabel,
+        updateLastAnnotationLabel,
+        annotationConfidenceFilters,
+        setAnnotationConfidenceFilter
+    } = useGlobalStorage();
+
+    // All class names of the dataset, incl. classes without annotations in the
+    // current view; the rename editor validates against this full list because
+    // names are unique per dataset.
+    const existingClassNames = derived(annotationFilterLabels, ($labels) => Object.keys($labels));
+
+    // The rename propagates to every image automatically because annotations
+    // reference the label by ID; only name-keyed UI state needs migrating.
+    async function handleRenameAnnotationClass(
+        labelName: string,
+        newName: string
+    ): Promise<boolean> {
+        const labelId = $annotationFilterLabels[labelName];
+        if (!labelId) return false;
+
+        if ($annotationFilterLabels[newName]) {
+            toast.error(`An annotation class named "${newName}" already exists in this dataset`);
+            return false;
+        }
+
+        let newLabelId: string | undefined;
+        try {
+            const newLabel = await updateAnnotationLabel({
+                labelId,
+                datasetId: collection.dataset_id,
+                labelName: newName
+            });
+            newLabelId = newLabel.annotation_label_id ?? undefined;
+        } catch (error) {
+            console.error('Error renaming annotation class:', error);
+            const detail = (error as { detail?: unknown })?.detail;
+            toast.error(
+                typeof detail === 'string'
+                    ? detail
+                    : typeof error === 'string'
+                      ? error
+                      : 'Failed to rename annotation class. Please try again.'
+            );
+            return false;
+        }
+
+        hiddenClassNamesStore.update((hidden) =>
+            hidden.map((name) => (name === labelName ? newName : name))
+        );
+        if (get(lastAnnotationLabel)[collectionId] === labelName) {
+            updateLastAnnotationLabel(collectionId, newName);
+        }
+
+        // The rename swaps the label row (DuckDB cannot update a row referenced
+        // by a foreign key), so the class comes back under a NEW label ID;
+        // migrate the ID-keyed filter state to keep the class checked.
+        if (newLabelId && newLabelId !== labelId) {
+            const confidenceValue = get(annotationConfidenceFilters)[labelId];
+            if ($selectedAnnotationFilterIds.has(labelId)) {
+                toggleSelectedAnnotationFilterId(labelId);
+                toggleSelectedAnnotationFilterId(newLabelId);
+            }
+            if (confidenceValue) {
+                setAnnotationConfidenceFilter(newLabelId, confidenceValue);
+            }
+        }
+
+        toast.success(`Renamed class "${labelName}" to "${newName}" on all images`);
+        return true;
+    }
+
+    async function handleDeleteAnnotationClass(labelName: string) {
+        const labelId = $annotationFilterLabels[labelName];
+        if (!labelId) return;
+        // Drop the class from the active filter first so the grid is not left
+        // filtering by a label that no longer exists.
+        if ($selectedAnnotationFilterIds.has(labelId)) {
+            toggleSelectedAnnotationFilterId(labelId);
+        }
+        try {
+            const deletedCount = await deleteAnnotationLabel({ labelId });
+            toast.success(`Deleted class "${labelName}" with ${deletedCount} annotations`);
+        } catch {
+            toast.error('Failed to delete annotation class. Please try again.');
+        }
+    }
 
     const metadataFilters = $derived(
         metadataValues ? createMetadataFilters($metadataValues) : undefined
@@ -368,6 +472,26 @@
         isImages || isAnnotations || isVideos || isVideoFrames || isGroups
     );
 
+    // Live "how many items match the current filters" for the sidebar badge,
+    // fed by the same stores the grids update from each response's total_count.
+    const filterItemType = $derived(
+        isAnnotations
+            ? 'annotations'
+            : isVideoFrames
+              ? 'video frames'
+              : isVideos
+                ? 'videos'
+                : isGroups
+                  ? 'groups'
+                  : 'images'
+    );
+    const filteredItemCount = $derived(
+        isAnnotations ? $filteredAnnotationCount : $filteredSampleCount
+    );
+    const totalItemCount = $derived(
+        isAnnotations ? totalAnnotations : (collection?.total_sample_count ?? 0)
+    );
+
     const panelIsVisible = $derived(
         ($activePanel === 'evaluationRuns' && supportsEvaluation) ||
             ($activePanel === 'embeddingPlot' && hasMediaWithEmbeddings) ||
@@ -391,9 +515,18 @@
                         <div
                             class="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-2 dark:[color-scheme:dark]"
                         >
-                            <h2 class="flex items-center space-x-2 py-2 text-lg font-semibold">
-                                <SlidersHorizontal class="size-5" />
-                                <span>Filters</span>
+                            <h2
+                                class="flex items-center justify-between gap-2 py-2 text-lg font-semibold"
+                            >
+                                <span class="flex items-center space-x-2">
+                                    <SlidersHorizontal class="size-5" />
+                                    <span>Filters</span>
+                                </span>
+                                <FilterCountBadge
+                                    filtered={filteredItemCount}
+                                    total={totalItemCount}
+                                    itemType={filterItemType}
+                                />
                             </h2>
 
                             {#if isImages}
@@ -426,6 +559,16 @@
                                 {annotationFilterRows}
                                 onToggleAnnotationFilter={toggleAnnotationFilterSelection}
                                 showVisibilityToggle={showAnnotationVisibilityToggle}
+                                onDeleteClass={handleDeleteAnnotationClass}
+                                onRenameClass={handleRenameAnnotationClass}
+                                {existingClassNames}
+                                confidenceFilterValues={confidenceFilterValuesByName}
+                                onConfidenceFilterChange={setConfidenceFilterForLabelName}
+                            />
+
+                            <AnnotationSizeFilterItem
+                                sizeFilter={annotationSizeFilter}
+                                onChange={setAnnotationSizeFilter}
                             />
 
                             {#if isImages || isVideos || isVideoFrames}

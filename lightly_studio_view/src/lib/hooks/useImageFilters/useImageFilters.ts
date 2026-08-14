@@ -76,16 +76,27 @@ const imageFilter = derived(
         }
 
         const annotationLabelIds = $filterParams.filters?.annotation_label_ids;
-        if (annotationLabelIds && annotationLabelIds.length > 0) {
+        const sizeFilter = $filterParams.filters?.size_filter;
+        if ((annotationLabelIds && annotationLabelIds.length > 0) || sizeFilter) {
+            const confidenceFilters = $filterParams.filters?.confidence_filters;
             sampleFilter.annotations_filter = {
                 filter_type: 'annotations',
-                annotation_label_ids: annotationLabelIds
+                ...(annotationLabelIds?.length && {
+                    annotation_label_ids: annotationLabelIds,
+                    ...(confidenceFilters?.length && { confidence_filters: confidenceFilters })
+                }),
+                ...(sizeFilter && { size_filter: sizeFilter })
             } satisfies AnnotationsFilter;
         }
 
         const tagIds = $filterParams.filters?.tag_ids;
         if (tagIds && tagIds.length > 0) {
             sampleFilter.tag_ids = tagIds;
+        }
+
+        const notTagIds = $filterParams.filters?.not_tag_ids;
+        if (notTagIds && notTagIds.length > 0) {
+            sampleFilter.not_tag_ids = notTagIds;
         }
 
         const confusionCell = $filterParams.filters?.confusion_cell;

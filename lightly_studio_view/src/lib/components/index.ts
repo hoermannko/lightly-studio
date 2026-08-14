@@ -39,6 +39,7 @@ export { default as Spinner } from '$lib/components/Spinner/Spinner.svelte';
 export { default as Segment } from '$lib/components/Segment/Segment.svelte';
 export { default as SelectableSvgGroup } from '$lib/components/SelectableSvgGroup/SelectableSvgGroup.svelte';
 export { Footer } from '$lib/components/Footer';
+export { default as FilterCountBadge } from '$lib/components/FilterCountBadge/FilterCountBadge.svelte';
 export { default as VideoDetails } from '$lib/components/VideoDetails/VideoDetails.svelte';
 export { default as GroupComponent } from '$lib/components/GroupComponent/GroupComponent.svelte';
 export { default as Image } from '$lib/components/Image/Image.svelte';

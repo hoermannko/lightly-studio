@@ -1,9 +1,69 @@
 import { derived, get, readonly, writable, type Readable } from 'svelte/store';
-import type { AnnotationsFilter } from '$lib/api/lightly_studio_local';
+import type {
+    AnnotationConfidenceFilter,
+    AnnotationSizeFilter,
+    AnnotationsFilter
+} from '$lib/api/lightly_studio_local';
 import type { Annotation } from '$lib/types';
 import type { AnnotationLabel } from '$lib/services/types';
-import { useGlobalStorage } from '../useGlobalStorage';
+import {
+    useGlobalStorage,
+    type AnnotationConfidenceFilterValue,
+    type AnnotationSizeFilterValue
+} from '../useGlobalStorage';
 import { useTags } from '../useTags/useTags';
+
+export const buildConfidenceFilters = (
+    selectedIds: Set<string>,
+    confidenceValues: Record<string, AnnotationConfidenceFilterValue>
+): AnnotationConfidenceFilter[] | undefined => {
+    const filters = Array.from(selectedIds)
+        .filter((id) => id in confidenceValues)
+        .map((id) => ({
+            annotation_label_id: id,
+            min_confidence: confidenceValues[id].min,
+            max_confidence: confidenceValues[id].max,
+            include_unscored: confidenceValues[id].includeUnscored
+        }));
+    return filters.length > 0 ? filters : undefined;
+};
+
+export const buildSizeFilter = (
+    value: AnnotationSizeFilterValue
+): AnnotationSizeFilter | undefined => {
+    if (value.min === null && value.max === null) return undefined;
+    return {
+        min_size: value.min,
+        max_size: value.max
+    };
+};
+
+/**
+ * Client-side counterpart of the backend size predicate: size is √(width×height) of the
+ * bounding box, compared as area against the squared bounds. Annotations without a box
+ * (classifications, missing details) are not constrained.
+ */
+export const annotationMatchesSizeFilter = (
+    annotation: {
+        annotation_type: string;
+        object_detection_details?: { width: number; height: number } | null;
+        segmentation_details?: { width: number; height: number } | null;
+    },
+    value: AnnotationSizeFilterValue
+): boolean => {
+    if (value.min === null && value.max === null) return true;
+    const details =
+        annotation.annotation_type === 'object_detection'
+            ? annotation.object_detection_details
+            : annotation.annotation_type === 'segmentation_mask'
+              ? annotation.segmentation_details
+              : undefined;
+    if (!details) return true;
+    const area = details.width * details.height;
+    if (value.min !== null && area < value.min * value.min) return false;
+    if (value.max !== null && area > value.max * value.max) return false;
+    return true;
+};
 
 /**
  * Low-level hook: manages selected annotation label IDs and produces an AnnotationsFilter.
@@ -14,7 +74,11 @@ export function useSelectedAnnotationsFilter(collectionId?: string) {
     const {
         selectedAnnotationFilterIds,
         setSelectedAnnotationFilterIds: toggleSelectedAnnotationFilterId,
-        clearSelectedAnnotationFilterIds
+        clearSelectedAnnotationFilterIds,
+        annotationConfidenceFilters,
+        setAnnotationConfidenceFilter,
+        annotationSizeFilter,
+        setAnnotationSizeFilter
     } = useGlobalStorage();
 
     const selectedAnnotationFilterIdsArray: Readable<string[]> = derived(
@@ -33,13 +97,28 @@ export function useSelectedAnnotationsFilter(collectionId?: string) {
         ($set) => ($set.size > 0 ? Array.from($set) : undefined)
     );
 
+    const confidenceFilters: Readable<AnnotationConfidenceFilter[] | undefined> = derived(
+        [selectedAnnotationFilterIds, annotationConfidenceFilters],
+        ([$set, $confidenceValues]) => buildConfidenceFilters($set, $confidenceValues)
+    );
+
     const annotationFilter: Readable<AnnotationsFilter | undefined> = derived(
-        tagsSelected ? [selectedAnnotationFilterIds, tagsSelected] : [selectedAnnotationFilterIds],
+        tagsSelected
+            ? [
+                  selectedAnnotationFilterIds,
+                  annotationConfidenceFilters,
+                  annotationSizeFilter,
+                  tagsSelected
+              ]
+            : [selectedAnnotationFilterIds, annotationConfidenceFilters, annotationSizeFilter],
         (stores) => {
             const $set = stores[0] as Set<string>;
-            const $tags = stores[1] as Set<string> | undefined;
+            const $confidenceValues = stores[1] as Record<string, AnnotationConfidenceFilterValue>;
+            const $sizeValue = stores[2] as AnnotationSizeFilterValue;
+            const $tags = stores[3] as Set<string> | undefined;
 
-            if ($set.size === 0 && (!$tags || $tags.size === 0)) {
+            const sizeFilter = buildSizeFilter($sizeValue);
+            if ($set.size === 0 && (!$tags || $tags.size === 0) && !sizeFilter) {
                 return undefined;
             }
 
@@ -48,6 +127,13 @@ export function useSelectedAnnotationsFilter(collectionId?: string) {
             };
             if ($set.size > 0) {
                 filter.annotation_label_ids = Array.from($set);
+                const filters = buildConfidenceFilters($set, $confidenceValues);
+                if (filters) {
+                    filter.confidence_filters = filters;
+                }
+            }
+            if (sizeFilter) {
+                filter.size_filter = sizeFilter;
             }
 
             if ($tags && $tags.size > 0) {
@@ -63,6 +149,11 @@ export function useSelectedAnnotationsFilter(collectionId?: string) {
         selectedAnnotationFilterIdsArray: readonly(selectedAnnotationFilterIdsArray),
         annotationLabelIds: readonly(annotationLabelIds),
         annotationFilter: readonly(annotationFilter),
+        confidenceFilters: readonly(confidenceFilters),
+        annotationConfidenceFilters: readonly(annotationConfidenceFilters),
+        setAnnotationConfidenceFilter,
+        annotationSizeFilter: readonly(annotationSizeFilter),
+        setAnnotationSizeFilter,
         toggleSelectedAnnotationFilterId,
         clearSelectedAnnotationFilterIds
     };
@@ -92,6 +183,11 @@ export function useAnnotationsFilter({
         selectedAnnotationFilterIdsArray,
         annotationLabelIds,
         annotationFilter,
+        confidenceFilters,
+        annotationConfidenceFilters,
+        setAnnotationConfidenceFilter,
+        annotationSizeFilter,
+        setAnnotationSizeFilter,
         toggleSelectedAnnotationFilterId,
         clearSelectedAnnotationFilterIds
     } = useSelectedAnnotationsFilter(collectionId);
@@ -150,11 +246,41 @@ export function useAnnotationsFilter({
         }
     };
 
+    // Confidence filter values keyed by label name (LabelsMenu rows carry names only)
+    const confidenceFilterValuesByName: Readable<Record<string, AnnotationConfidenceFilterValue>> =
+        derived(
+            [annotationFilterLabels, annotationConfidenceFilters],
+            ([$labelsMap, $confidenceValues]) => {
+                const byName: Record<string, AnnotationConfidenceFilterValue> = {};
+                for (const [name, id] of Object.entries($labelsMap)) {
+                    if ($confidenceValues[id]) {
+                        byName[name] = $confidenceValues[id];
+                    }
+                }
+                return byName;
+            }
+        );
+
+    const setConfidenceFilterForLabelName = (
+        labelName: string,
+        value: AnnotationConfidenceFilterValue
+    ) => {
+        const labelId = get(annotationFilterLabels)[labelName];
+        if (labelId) {
+            setAnnotationConfidenceFilter(labelId, value);
+        }
+    };
+
     return {
         selectedAnnotationFilterIds,
         selectedAnnotationFilterIdsArray,
         annotationLabelIds,
         annotationFilter,
+        confidenceFilters,
+        confidenceFilterValuesByName,
+        setConfidenceFilterForLabelName,
+        annotationSizeFilter,
+        setAnnotationSizeFilter,
         annotationFilterRows,
         annotationFilterLabels,
         selectedAnnotationFilterNames,

@@ -50,10 +50,12 @@ vi.spyOn(hooks, 'useTags').mockImplementation(() => ({
     ]),
     loadTags: loadTagsMock,
     tagsSelected: writable(new Set<string>()),
+    tagsExcluded: writable(new Set<string>()),
     clearTagsSelected: vi.fn(),
     clearTagSelected: vi.fn(),
     setTagSelected: vi.fn(),
     tagSelectionToggle: vi.fn(),
+    tagExclusionToggle: vi.fn(),
     isLoading: writable(false),
     error: writable(null)
 }));

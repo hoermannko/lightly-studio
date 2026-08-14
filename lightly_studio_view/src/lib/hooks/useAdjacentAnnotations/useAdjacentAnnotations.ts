@@ -1,6 +1,7 @@
 import { SampleType } from '$lib/api/lightly_studio_local';
 import { get } from 'svelte/store';
 import { useAdjacentSamples } from '../useAdjacentSamples/useAdjacentSamples';
+import { buildConfidenceFilters, buildSizeFilter } from '../useAnnotationsFilter/useAnnotationsFilter';
 import { useGlobalStorage } from '../useGlobalStorage';
 import { useTags } from '../useTags/useTags';
 
@@ -11,8 +12,9 @@ export const useAdjacentAnnotations = ({
     sampleId: string;
     collectionId: string;
 }) => {
-    const { selectedAnnotationFilterIds } = useGlobalStorage();
-    const { tagsSelected } = useTags({ collection_id: collectionId });
+    const { selectedAnnotationFilterIds, annotationConfidenceFilters, annotationSizeFilter } =
+        useGlobalStorage();
+    const { tagsSelected, tagsExcluded } = useTags({ collection_id: collectionId });
 
     return useAdjacentSamples({
         params: {
@@ -27,7 +29,14 @@ export const useAdjacentAnnotations = ({
                         get(selectedAnnotationFilterIds).size > 0
                             ? Array.from(get(selectedAnnotationFilterIds))
                             : undefined,
-                    tag_ids: get(tagsSelected).size > 0 ? Array.from(get(tagsSelected)) : undefined
+                    confidence_filters: buildConfidenceFilters(
+                        get(selectedAnnotationFilterIds),
+                        get(annotationConfidenceFilters)
+                    ),
+                    size_filter: buildSizeFilter(get(annotationSizeFilter)),
+                    tag_ids: get(tagsSelected).size > 0 ? Array.from(get(tagsSelected)) : undefined,
+                    not_tag_ids:
+                        get(tagsExcluded).size > 0 ? Array.from(get(tagsExcluded)) : undefined
                 }
             }
         }

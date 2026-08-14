@@ -11,16 +11,20 @@ interface UseTagsOptions {
 interface UseTagsReturn {
     tags: Readable<Tag[]>;
     tagsSelected: Readable<Set<string>>;
+    tagsExcluded: Readable<Set<string>>;
     clearTagsSelected: () => void;
     clearTagSelected: (tagId: string) => void;
     setTagSelected: (tagId: string, isSelected: boolean) => void;
     loadTags: () => Promise<void>;
     tagSelectionToggle: (tagId: string) => void;
+    tagExclusionToggle: (tagId: string) => void;
     isLoading: Readable<boolean>;
     error: Readable<Error | null>;
 }
 
 const tagsSelectedByCollection = writable<Record<string, Set<string>>>({});
+// Tags filtered by negation ("samples without this tag"); disjoint from the selected set.
+const tagsExcludedByCollection = writable<Record<string, Set<string>>>({});
 
 export function useTags(options: UseTagsOptions): UseTagsReturn {
     const { collection_id, kind } = options;
@@ -64,6 +68,18 @@ export function useTags(options: UseTagsOptions): UseTagsReturn {
                             [collection_id]: prunedSelected
                         };
                     });
+
+                    tagsExcludedByCollection.update((excludedByCollection) => {
+                        const excluded = excludedByCollection[collection_id] ?? new Set<string>();
+                        const prunedExcluded = new Set(
+                            Array.from(excluded).filter((tagId) => validTagIds.includes(tagId))
+                        );
+
+                        return {
+                            ...excludedByCollection,
+                            [collection_id]: prunedExcluded
+                        };
+                    });
                 }
             })
             .catch((err) => {
@@ -99,6 +115,13 @@ export function useTags(options: UseTagsOptions): UseTagsReturn {
         }
     );
 
+    const tagsExcludedForCollection = derived(
+        tagsExcludedByCollection,
+        ($tagsExcludedByCollection) => {
+            return $tagsExcludedByCollection[collection_id] ?? new Set<string>();
+        }
+    );
+
     const tagSelectionToggle = (tag_id: string) => {
         tagsSelectedByCollection.update((selectedByCollection) => {
             const selected = selectedByCollection[collection_id] ?? new Set<string>();
@@ -112,12 +135,54 @@ export function useTags(options: UseTagsOptions): UseTagsReturn {
                 [collection_id]: new Set([...selected])
             };
         });
+        removeFromExcluded(tag_id);
+    };
+
+    const tagExclusionToggle = (tag_id: string) => {
+        tagsExcludedByCollection.update((excludedByCollection) => {
+            const excluded = new Set(excludedByCollection[collection_id] ?? []);
+            if (excluded.has(tag_id)) {
+                excluded.delete(tag_id);
+            } else {
+                excluded.add(tag_id);
+            }
+            return {
+                ...excludedByCollection,
+                [collection_id]: excluded
+            };
+        });
+        // A tag cannot be required and excluded at the same time.
+        tagsSelectedByCollection.update((selectedByCollection) => {
+            const selected = new Set(selectedByCollection[collection_id] ?? []);
+            selected.delete(tag_id);
+            return {
+                ...selectedByCollection,
+                [collection_id]: selected
+            };
+        });
+    };
+
+    const removeFromExcluded = (tagId: string) => {
+        tagsExcludedByCollection.update((excludedByCollection) => {
+            const excluded = new Set(excludedByCollection[collection_id] ?? []);
+            excluded.delete(tagId);
+            return {
+                ...excludedByCollection,
+                [collection_id]: excluded
+            };
+        });
     };
 
     const clearTagsSelected = () => {
         tagsSelectedByCollection.update((selectedByCollection) => {
             return {
                 ...selectedByCollection,
+                [collection_id]: new Set()
+            };
+        });
+        tagsExcludedByCollection.update((excludedByCollection) => {
+            return {
+                ...excludedByCollection,
                 [collection_id]: new Set()
             };
         });
@@ -133,6 +198,7 @@ export function useTags(options: UseTagsOptions): UseTagsReturn {
                 [collection_id]: selected
             };
         });
+        removeFromExcluded(tagId);
     };
 
     const setTagSelected = (tagId: string, isSelected: boolean) => {
@@ -148,13 +214,18 @@ export function useTags(options: UseTagsOptions): UseTagsReturn {
                 [collection_id]: selected
             };
         });
+        if (isSelected) {
+            removeFromExcluded(tagId);
+        }
     };
 
     return {
         tags: readonly(tags),
         loadTags,
         tagsSelected: readonly(tagsSelectedForCollection),
+        tagsExcluded: readonly(tagsExcludedForCollection),
         tagSelectionToggle,
+        tagExclusionToggle,
         setTagSelected,
         clearTagsSelected,
         clearTagSelected,

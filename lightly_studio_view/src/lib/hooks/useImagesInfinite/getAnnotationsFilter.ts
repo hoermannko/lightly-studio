@@ -1,6 +1,9 @@
 import type { AnnotationsFilter } from '$lib/api/lightly_studio_local/types.gen';
 
-type AnnotationsFilterInput = Pick<AnnotationsFilter, 'annotation_label_ids' | 'collection_ids'>;
+type AnnotationsFilterInput = Pick<
+    AnnotationsFilter,
+    'annotation_label_ids' | 'collection_ids' | 'confidence_filters' | 'size_filter'
+>;
 
 export const getAnnotationsFilter = (
     filters: AnnotationsFilterInput
@@ -9,10 +12,18 @@ export const getAnnotationsFilter = (
         ? filters.annotation_label_ids
         : undefined;
     const collection_ids = filters.collection_ids?.length ? filters.collection_ids : undefined;
-    if (!annotation_label_ids && !collection_ids) return undefined;
+    const confidence_filters = filters.confidence_filters?.length
+        ? filters.confidence_filters
+        : undefined;
+    const size_filter = filters.size_filter ?? undefined;
+    if (!annotation_label_ids && !collection_ids && !confidence_filters && !size_filter) {
+        return undefined;
+    }
     return {
         filter_type: 'annotations',
         ...(annotation_label_ids && { annotation_label_ids }),
-        ...(collection_ids && { collection_ids })
+        ...(collection_ids && { collection_ids }),
+        ...(confidence_filters && { confidence_filters }),
+        ...(size_filter && { size_filter })
     };
 };

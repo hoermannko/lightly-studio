@@ -15,7 +15,10 @@ export const createAnnotationsInfiniteOptions = (params: AnnotationsInfinitePara
         params.collection_id,
         {
             annotation_label_ids: params.annotation_label_ids,
+            confidence_filters: params.confidence_filters,
+            size_filter: params.size_filter,
             tag_ids: params.tag_ids,
+            not_tag_ids: params.not_tag_ids,
             sample_ids: params.sample_ids,
             text_embedding: params.text_embedding
         }
@@ -35,7 +38,10 @@ export const createAnnotationsInfiniteOptions = (params: AnnotationsInfinitePara
                 body: {
                     pagination: { cursor: pageParam, limit: DEFAULT_PAGE_LIMIT },
                     annotation_label_ids: params.annotation_label_ids,
+                    confidence_filters: params.confidence_filters,
+                    size_filter: params.size_filter,
                     tag_ids: params.tag_ids,
+                    not_tag_ids: params.not_tag_ids,
                     sample_ids: params.sample_ids,
                     text_embedding: params.text_embedding
                 },

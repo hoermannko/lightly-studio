@@ -14,8 +14,11 @@ export interface ClassifierSamples {
     negativeSampleIds: string[];
 }
 
-export type NormalModeFilters = Pick<AnnotationsFilter, 'annotation_label_ids' | 'collection_ids'> &
-    Pick<SampleFilter, 'tag_ids' | 'sample_ids' | 'confusion_cell'> & {
+export type NormalModeFilters = Pick<
+    AnnotationsFilter,
+    'annotation_label_ids' | 'collection_ids' | 'confidence_filters' | 'size_filter'
+> &
+    Pick<SampleFilter, 'tag_ids' | 'not_tag_ids' | 'sample_ids' | 'confusion_cell'> & {
         dimensions?: DimensionBounds;
     };
 

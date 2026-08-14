@@ -19,7 +19,7 @@
     import { useScrollRestoration } from '$lib/hooks/useScrollRestoration/useScrollRestoration';
 
     const collectionId = $derived($page.params.collection_id!);
-    const { tagsSelected } = $derived.by(() =>
+    const { tagsSelected, tagsExcluded } = $derived.by(() =>
         useTags({
             collection_id: collectionId,
             kind: ['sample']
@@ -27,7 +27,7 @@
     );
 
     const { metadataValues } = useMetadataFilters();
-    const { selectedAnnotationFilterIdsArray: selectedAnnotationsFilterIds } =
+    const { selectedAnnotationFilterIdsArray: selectedAnnotationsFilterIds, confidenceFilters } =
         useSelectedAnnotationsFilter();
     const { videoBoundsValues } = $derived.by(() => useVideoBounds(collectionId));
 
@@ -41,7 +41,9 @@
             annotation_frames_label_ids: $selectedAnnotationsFilterIds?.length
                 ? $selectedAnnotationsFilterIds
                 : undefined,
+            confidence_filters: $confidenceFilters,
             tag_ids: $tagsSelected.size > 0 ? Array.from($tagsSelected) : undefined,
+            not_tag_ids: $tagsExcluded.size > 0 ? Array.from($tagsExcluded) : undefined,
             metadata_values: $metadataValues
         },
         video_bounds: $videoBoundsValues

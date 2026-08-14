@@ -1,6 +1,9 @@
 <script lang="ts">
     import { AnnotationsGridItem, SelectableBox } from '$lib/components';
-    import { useSelectedAnnotationsFilter } from '$lib/hooks/useAnnotationsFilter/useAnnotationsFilter';
+    import {
+        buildSizeFilter,
+        useSelectedAnnotationsFilter
+    } from '$lib/hooks/useAnnotationsFilter/useAnnotationsFilter';
     import { useGlobalStorage } from '$lib/hooks/useGlobalStorage';
     import { useHasEmbeddings } from '$lib/hooks/useHasEmbeddings/useHasEmbeddings';
     import { useAnnotationPlotSelection } from '$lib/hooks/useEmbeddingFilter/useEmbeddingFilterForAnnotations';
@@ -31,11 +34,14 @@
     };
     const { collection_id, itemWidth }: AnnotationsProps = $props();
 
-    const { selectedAnnotationFilterIdsArray: selectedAnnotationFilterIds } =
-        useSelectedAnnotationsFilter();
+    const {
+        selectedAnnotationFilterIdsArray: selectedAnnotationFilterIds,
+        confidenceFilters,
+        annotationSizeFilter
+    } = useSelectedAnnotationsFilter();
 
     // Use the collection_id for tags - tags should use the specific collection, not root
-    const { tagsSelected } = $derived(
+    const { tagsSelected, tagsExcluded } = $derived(
         useTags({
             collection_id: collection_id,
             kind: ['annotation']
@@ -125,7 +131,10 @@
         collection_id: collection_id,
         annotation_label_ids:
             $selectedAnnotationFilterIds.length > 0 ? $selectedAnnotationFilterIds : undefined,
+        confidence_filters: $confidenceFilters,
+        size_filter: buildSizeFilter($annotationSizeFilter),
         tag_ids: $tagsSelected.size > 0 ? Array.from($tagsSelected) : undefined,
+        not_tag_ids: $tagsExcluded.size > 0 ? Array.from($tagsExcluded) : undefined,
         // Embedding plot lasso selection narrows the grid to the selected annotations.
         sample_ids: plotSelectedAnnotationIds.length > 0 ? plotSelectedAnnotationIds : undefined,
         // Embedding text search reorders the grid by similarity (shared with images tab).
@@ -144,7 +153,10 @@
     });
     let infiniteLoaderIdentifier = $derived(
         $selectedAnnotationFilterIds.join(',') +
+            ($confidenceFilters ? JSON.stringify($confidenceFilters) : '') +
+            `size:${$annotationSizeFilter.min ?? ''}-${$annotationSizeFilter.max ?? ''}` +
             Array.from($tagsSelected).join(',') +
+            Array.from($tagsExcluded).join(',') +
             plotSelectedAnnotationIds.join(',') +
             (searchEmbedding ? `search:${searchEmbedding.queryText}` : '')
     );

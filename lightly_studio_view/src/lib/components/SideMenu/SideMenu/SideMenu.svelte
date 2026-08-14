@@ -2,6 +2,7 @@
     import MenuItem from '../MenuItem/MenuItem.svelte';
     import { type MenuItemType } from '../types';
     import type { HTMLAttributes } from 'svelte/elements';
+    import type { Snippet } from 'svelte';
     import { cn } from '$lib/utils/shadcn';
 
     interface SideMenuProps {
@@ -15,6 +16,8 @@
         showColorMarker?: boolean;
         /** When `true`, color swatches open a color picker on click. */
         enableColorPicker?: boolean;
+        /** Optional per-item content rendered at the end of each row (e.g. row actions). */
+        itemAction?: Snippet<[MenuItemType]>;
     }
 
     let {
@@ -24,7 +27,8 @@
         onChangeSelectedItems,
         containerProps,
         showColorMarker,
-        enableColorPicker
+        enableColorPicker,
+        itemAction
     }: SideMenuProps = $props();
 
     let internalSelectedItemsIds = $state(initialSelectedItemsIds ?? []);
@@ -43,13 +47,17 @@
 </script>
 
 <div {...containerProps} class={cn('w-full space-y-2 overflow-hidden', containerProps?.class)}>
-    {#each items as { id, name } (id)}
+    {#each items as item (item.id)}
         <MenuItem
-            {name}
+            name={item.name}
             {showColorMarker}
             {enableColorPicker}
-            checked={selected.includes(id)}
-            onCheckedChange={() => handleCheckedChange(id)}
-        />
+            checked={selected.includes(item.id)}
+            onCheckedChange={() => handleCheckedChange(item.id)}
+        >
+            {#snippet trailing()}
+                {@render itemAction?.(item)}
+            {/snippet}
+        </MenuItem>
     {/each}
 </div>

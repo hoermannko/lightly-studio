@@ -1,6 +1,7 @@
 import { derived, get, writable } from 'svelte/store';
 import { createMetadataFilters } from '../useMetadataFilters/useMetadataFilters';
 import type {
+    AnnotationConfidenceFilter,
     AnnotationsFilter,
     SampleFilter,
     VideoFilter,
@@ -12,7 +13,9 @@ export type VideoFilterParams = {
     collection_id: string;
     filters?: {
         tag_ids?: string[];
+        not_tag_ids?: string[];
         annotation_frames_label_ids?: string[];
+        confidence_filters?: AnnotationConfidenceFilter[];
         sample_ids?: string[];
         metadata_values?: MetadataValues;
     };
@@ -69,6 +72,11 @@ export const buildVideoFilter = ($filterParams: VideoFilterParams | null): Video
         sampleFilter.tag_ids = tagIds;
     }
 
+    const notTagIds = $filterParams.filters?.not_tag_ids;
+    if (notTagIds && notTagIds.length > 0) {
+        sampleFilter.not_tag_ids = notTagIds;
+    }
+
     if ($filterParams.filters?.metadata_values) {
         const metadataFilters = createMetadataFilters($filterParams.filters.metadata_values);
         if (metadataFilters.length > 0) {
@@ -81,9 +89,11 @@ export const buildVideoFilter = ($filterParams: VideoFilterParams | null): Video
     }
     const annotationFramesLabelIds = $filterParams.filters?.annotation_frames_label_ids;
     if (annotationFramesLabelIds && annotationFramesLabelIds.length > 0) {
+        const confidenceFilters = $filterParams.filters?.confidence_filters;
         filters.frame_annotation_filter = {
             filter_type: 'annotations',
-            annotation_label_ids: annotationFramesLabelIds
+            annotation_label_ids: annotationFramesLabelIds,
+            ...(confidenceFilters?.length && { confidence_filters: confidenceFilters })
         } satisfies AnnotationsFilter;
     }
 
